@@ -263,7 +263,7 @@ const AttendanceVerificationView = () => {
             ) : (
               students.filter(s => s.attendanceStatus === 'Boarded').map(student => (
                 <div 
-                  key={student.id}
+                  key={student._id || student.id || student.studentId}
                   style={{
                     padding: '10px',
                     borderRadius: '8px',

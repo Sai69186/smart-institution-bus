@@ -1,11 +1,22 @@
-import React, { useState, useEffect, useContext, useRef } from 'react';
+import React, { useState, useEffect, useContext, useRef, useCallback } from 'react';
 import {
   Bus, Users, MapPin, Plus, Trash2, Edit3, RefreshCw,
   Upload, Download, CheckCircle, AlertTriangle, Settings,
-  BarChart2, Route, UserPlus
+  BarChart2, Route, UserPlus, Save, Navigation
 } from 'lucide-react';
 import { AppContext } from '../context/AppContext';
 import GeocodePicker from './GeocodePicker';
+import L from 'leaflet';
+import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
+import 'leaflet/dist/leaflet.css';
+
+// Fix Leaflet default icons
+delete L.Icon.Default.prototype._getIconUrl;
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
+  iconUrl:       'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
+  shadowUrl:     'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+});
 
 const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
@@ -483,9 +494,117 @@ const StudentsTab = ({ token, institutionId, triggerToast }) => {
   );
 };
 
+// ─── Location Tab — admin clicks map to set campus pin ───────────────────────
+const LocationTab = ({ token, institutionId, institution, onSaved, triggerToast }) => {
+  const [pin,     setPin]     = useState(
+    institution?.campusLat && institution?.campusLng
+      ? { lat: institution.campusLat, lng: institution.campusLng }
+      : { lat: 16.2356, lng: 80.5605 }   // default: Vignan LARA
+  );
+  const [saving,  setSaving]  = useState(false);
+  const [address, setAddress] = useState(institution?.campusName || '');
+
+  // Update pin when institution data loads
+  useEffect(() => {
+    if (institution?.campusLat && institution?.campusLng) {
+      setPin({ lat: institution.campusLat, lng: institution.campusLng });
+      setAddress(institution.campusName || '');
+    }
+  }, [institution?.campusLat, institution?.campusLng]);
+
+  // Inner component: listens for map clicks and updates the pin
+  const PinPlacer = () => {
+    useMapEvents({
+      click(e) {
+        setPin({ lat: e.latlng.lat, lng: e.latlng.lng });
+      },
+    });
+    return null;
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const res = await fetch(`${API}/institutions/${institutionId}`, {
+        method:  'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ campusLat: pin.lat, campusLng: pin.lng, campusName: address }),
+      });
+      const data = await res.json();
+      if (!res.ok) { triggerToast(data.message || 'Save failed.', 'danger'); return; }
+      triggerToast('Campus location saved! All maps updated.', 'success');
+      if (onSaved) onSaved(data);
+    } catch { triggerToast('Server error.', 'danger'); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <div>
+      <div style={{ marginBottom: 16 }}>
+        <h3 style={{ margin: '0 0 6px', fontWeight: 700, fontSize: '1rem' }}>
+          📍 Set Campus Location on Map
+        </h3>
+        <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+          Click anywhere on the map to pin your campus. The marker position is saved and used
+          as the destination for all bus routes and ETA calculations.
+        </p>
+      </div>
+
+      {/* Map */}
+      <div style={{ height: 380, borderRadius: 12, overflow: 'hidden', border: '1px solid var(--card-border)', marginBottom: 16 }}>
+        <MapContainer
+          center={[pin.lat, pin.lng]}
+          zoom={14}
+          style={{ width: '100%', height: '100%' }}
+          scrollWheelZoom
+        >
+          <TileLayer
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          />
+          <PinPlacer />
+          <Marker position={[pin.lat, pin.lng]} />
+        </MapContainer>
+      </div>
+
+      {/* Coordinates display + label input */}
+      <div style={{ display: 'flex', gap: 12, alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: 16 }}>
+        <div style={{ flex: 1, minWidth: 180 }}>
+          <label className="form-label">Campus Name / Label</label>
+          <input
+            className="form-input"
+            value={address}
+            onChange={e => setAddress(e.target.value)}
+            placeholder="e.g. Vignan LARA Main Campus"
+          />
+        </div>
+        <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', paddingBottom: 10 }}>
+          📡 Lat: <strong>{pin.lat.toFixed(5)}</strong> &nbsp;
+          Lng: <strong>{pin.lng.toFixed(5)}</strong>
+        </div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 10 }}>
+        <button className="btn btn-secondary" onClick={() => {
+          // Reset to Vignan LARA default
+          setPin({ lat: 16.2356, lng: 80.5605 });
+          setAddress('Vignan LARA Main Campus');
+        }}>
+          <Navigation size={14} style={{ marginRight: 5 }} />
+          Reset to Vignan LARA
+        </button>
+        <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
+          <Save size={14} style={{ marginRight: 5 }} />
+          {saving ? 'Saving…' : 'Save Campus Location'}
+        </button>
+      </div>
+    </div>
+  );
+};
+
 // ─── Main component ────────────────────────────────────────────────────────────
 const InstitutionAdminDashboard = ({ setCurrentView }) => {
-  const { currentUser, triggerToast } = useContext(AppContext);
+  const { currentUser, triggerToast, fetchInstitutionCampus } = useContext(AppContext);
   const token         = currentUser?.token;
   const institutionId = currentUser?.institutionId;
 
@@ -506,6 +625,7 @@ const InstitutionAdminDashboard = ({ setCurrentView }) => {
   const TABS = [
     { id:'buses',    label:'Fleet / Buses', icon: <Bus size={15} /> },
     { id:'students', label:'Students',       icon: <Users size={15} /> },
+    { id:'location', label:'Campus Location',icon: <MapPin size={15} /> },
   ];
 
   return (
@@ -546,6 +666,19 @@ const InstitutionAdminDashboard = ({ setCurrentView }) => {
       )}
       {tab === 'students' && (
         <StudentsTab token={token} institutionId={institutionId} triggerToast={triggerToast} />
+      )}
+      {tab === 'location' && (
+        <LocationTab
+          token={token}
+          institutionId={institutionId}
+          institution={institution}
+          triggerToast={triggerToast}
+          onSaved={(updated) => {
+            setInst(updated);
+            // Refresh campus coords in AppContext so all maps update immediately
+            fetchInstitutionCampus(currentUser);
+          }}
+        />
       )}
     </div>
   );

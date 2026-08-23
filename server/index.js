@@ -29,27 +29,28 @@ const app    = express();
 const server = http.createServer(app);   // wrap express in http.Server for Socket.io
 
 // ── Security middleware ───────────────────────────────────────────────────────
-// Helmet sets 14 security-related HTTP headers (XSS protection, no sniff, etc.)
+// Helmet sets 14 security-related HTTP headers
 app.use(helmet({
-  crossOriginResourcePolicy: { policy: 'cross-origin' }, // allow frontend to load resources
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 
-// Strip $ and . from req.body/params to prevent NoSQL injection.
-// express-mongo-sanitize is incompatible with Express 5 (req.query is read-only).
-// We sanitize body and params manually instead.
-function sanitizeObject(obj) {
+// NoSQL injection sanitizer — strips $ and . keys from parsed body/query.
+// Written inline because express-mongo-sanitize@2.x mutates req.query
+// which Express 5 makes read-only (throws TypeError).
+const sanitizeObject = (obj) => {
   if (!obj || typeof obj !== 'object') return;
   for (const key of Object.keys(obj)) {
     if (key.startsWith('$') || key.includes('.')) {
       delete obj[key];
-    } else {
+    } else if (typeof obj[key] === 'object') {
       sanitizeObject(obj[key]);
     }
   }
-}
+};
 app.use((req, _res, next) => {
-  sanitizeObject(req.body);
-  sanitizeObject(req.params);
+  // Only sanitize mutable objects — req.query is read-only in Express 5
+  if (req.body)   sanitizeObject(req.body);
+  if (req.params) sanitizeObject(req.params);
   next();
 });
 

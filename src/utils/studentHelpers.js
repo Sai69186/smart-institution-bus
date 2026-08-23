@@ -136,17 +136,58 @@ export const getPredictedBoardingTime = ({
   };
 };
 
-// Vignan's LARA boarding stop options
+// Vignan's LARA boarding stop options — real stops along all routes
 export const BOARDING_STOPS = [
-  'Vadlamudi Bus Stand',
+  // Guntur city
+  'Guntur RTC Complex',
+  'Arundelpet Junction',
+  'Brodipet Stop',
   'Guntur Highway Gate',
-  'VLITS Main Gate',
-  'Tenali Road Stop',
-  'Pedaparupudi Junction',
+  'Nallapadu Gate',
+  'Ippatam Village',
+  // Chebrolu
+  'Chebrolu Bus Stand',
   'Chebrolu Cross Roads',
+  'Thullur Village',
+  // Near campus
+  'Vadlamudi Bus Stand',
+  'Vadlamudi Junction',
+  // Tenali
+  'Tenali Bus Stand',
+  'Tenali Railway Station Stop',
+  'Tenali Road Stop',
+  'Kolluru Village',
+  'Pedaparupudi Junction',
   'Kollipara Village Stop',
+  // Amaravati / Mangalagiri
+  'Amaravati Capital Stop',
+  'Undavalli Junction',
+  'Tadepalli Gate',
   'Mangalagiri Bypass',
-  'Hostel Block — VLITS'
+  // Narasaraopeta direction
+  'Narasaraopeta Bus Stand',
+  'Sattenapalli Junction',
+  'Piduguralla Stop',
+  'Vinukonda Road Stop',
+  // Bapatla direction
+  'Bapatla Bus Stand',
+  'Bapatla Railway Station Stop',
+  'Cherukupalli Junction',
+  // Repalle
+  'Repalle Bus Stand',
+  'Karlapalem Stop',
+  'Nizampatnam Road Stop',
+  // Ponnuru
+  'Ponnuru Bus Stand',
+  'Muppalla Village',
+  'Bhattiprolu Stop',
+  // Gollapudi / Vijayawada
+  'Gollapudi Bus Stop',
+  'Vijayawada Bypass',
+  'Kankipadu Road Stop',
+  // On-campus
+  'VLITS Main Gate',
+  'Hostel Block — VLITS',
 ];
 
 // Department options

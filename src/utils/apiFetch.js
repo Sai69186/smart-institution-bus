@@ -63,9 +63,9 @@ async function tryRefreshToken(currentUser, setCurrentUser) {
     setCurrentUser(updated);
     // Persist updated token so it survives page reload
     try {
-      const stored = localStorage.getItem('currentUser');
+      const stored = localStorage.getItem('transitUser');
       if (stored) {
-        localStorage.setItem('currentUser', JSON.stringify({ ...JSON.parse(stored), token: newToken }));
+        localStorage.setItem('transitUser', JSON.stringify({ ...JSON.parse(stored), token: newToken }));
       }
     } catch { /* localStorage not available */ }
     return newToken;
@@ -102,7 +102,7 @@ export async function apiFetch(path, options = {}) {
   if (response.status === 401) {
     if (setCurrentUser) {
       setCurrentUser(null);
-      try { localStorage.removeItem('currentUser'); } catch { /* ignore */ }
+      try { localStorage.removeItem('transitUser'); } catch { /* ignore */ }
     }
     // Small delay so any in-flight state updates settle before reload
     setTimeout(() => { window.location.href = '/'; }, 100);

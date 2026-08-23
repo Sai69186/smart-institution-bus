@@ -167,7 +167,7 @@ router.put('/:id', protect, blockCrossInstitution, async (req, res) => {
     const institution = await Institution.findByIdAndUpdate(
       req.params.id,
       { $set: updates },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!institution) return res.status(404).json({ message: 'Institution not found.' });
     res.json(institution);
@@ -197,7 +197,7 @@ router.put('/:id/status', protect, superAdminOnly, async (req, res) => {
     const institution = await Institution.findByIdAndUpdate(
       req.params.id,
       { $set: { status } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!institution) return res.status(404).json({ message: 'Institution not found.' });
     res.json(institution);

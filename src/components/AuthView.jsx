@@ -51,8 +51,8 @@ const AuthView = ({ setCurrentView }) => {
     });
   }, []);
 
-  // Merge DB stops with static fallback
-  const availableStops = boardingStopsFromDB.length > 0 ? boardingStopsFromDB : BOARDING_STOPS;
+  // Merge DB stops with static fallback — deduplicated to prevent duplicate keys
+  const availableStops = [...new Set(boardingStopsFromDB.length > 0 ? boardingStopsFromDB : BOARDING_STOPS)];
   const isCustomStop   = signupStop === '__other__';
 
   // Fetch available buses when driver role is selected

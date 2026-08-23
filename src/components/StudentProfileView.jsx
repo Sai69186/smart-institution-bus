@@ -8,7 +8,7 @@ const StudentProfileView = ({ myProfileOnly = false, setCurrentView }) => {
     updateStudentProfile, boardingStopsFromDB, suggestBoardingStop
   } = useContext(AppContext);
 
-  const availableStops = boardingStopsFromDB.length > 0 ? boardingStopsFromDB : BOARDING_STOPS;
+  const availableStops = [...new Set(boardingStopsFromDB.length > 0 ? boardingStopsFromDB : BOARDING_STOPS)];
 
   const [selectedStudentId, setSelectedStudentId] = useState('');
   const [searchTerm, setSearchTerm] = useState('');

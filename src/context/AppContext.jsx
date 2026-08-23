@@ -10,10 +10,12 @@ export const AppContext = createContext();
 const API         = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 const SOCKET_URL  = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
 
-// ── Geo constants — Vignan LARA bounding box ─────────────────────────────────
+// ── Geo constants — expanded bounding box covering all routes ─────────────────
+// NW: Narasaraopeta (16.22°N, 80.06°E) → SE: Repalle/Bapatla (15.89°N, 80.83°E)
+// Also covers Gollapudi/Vijayawada (16.52°N, 80.60°E)
 const CANVAS_W = 800, CANVAS_H = 480;
-const GEO_TOP_LEFT     = { lat: 16.2500, lng: 80.5400 };
-const GEO_BOTTOM_RIGHT = { lat: 16.2200, lng: 80.5800 };
+const GEO_TOP_LEFT     = { lat: 16.6000, lng: 79.6000 };  // NW corner — past Narasaraopeta
+const GEO_BOTTOM_RIGHT = { lat: 15.8000, lng: 81.0000 };  // SE corner — past Bapatla/Repalle
 
 export const canvasToLatLng = (x, y) => ({
   lat: GEO_TOP_LEFT.lat + (y / CANVAS_H) * (GEO_BOTTOM_RIGHT.lat - GEO_TOP_LEFT.lat),
@@ -33,38 +35,97 @@ export const haversineKm = (a, b) => {
   return R * 2 * Math.asin(Math.sqrt(sin2));
 };
 
-// Known stop GPS coordinates — matches server/routes/buses.js
+// Real GPS coordinates for all bus stops on routes to Vignan LARA (Vadlamudi)
+// Covers: Guntur, Tenali, Amaravati, Chebrolu, Narasaraopeta,
+//         Bapatla, Repalle, Ponnuru, Gollapudi directions
+// Sources: Wikipedia, latlong.net, OpenStreetMap
 export const STOP_COORDS = {
-  'Vadlamudi Bus Stand':       { lat: 16.2472, lng: 80.5418 },
-  'Guntur Highway Gate':       { lat: 16.2420, lng: 80.5510 },
-  'VLITS Main Gate':           { lat: 16.2365, lng: 80.5590 },
-  'Tenali Road Stop':          { lat: 16.2488, lng: 80.5762 },
-  'Pedaparupudi Junction':     { lat: 16.2440, lng: 80.5670 },
-  'Chebrolu Cross Roads':      { lat: 16.2390, lng: 80.5640 },
-  'Kollipara Village Stop':    { lat: 16.2318, lng: 80.5428 },
-  'Mangalagiri Bypass':        { lat: 16.2350, lng: 80.5530 },
-  'Hostel Block — VLITS':      { lat: 16.2355, lng: 80.5600 },
-  'Vignan LARA — Main Campus': { lat: 16.2345, lng: 80.5613 },
-  'Amaravati Capital Stop':    { lat: 16.2610, lng: 80.5230 },
-  'Undavalli Junction':        { lat: 16.2510, lng: 80.5340 },
-  'Tadepalli Gate':            { lat: 16.2455, lng: 80.5420 },
-  'Guntur RTC Complex':        { lat: 16.3070, lng: 80.4370 },
-  'Brodipet Stop':             { lat: 16.2890, lng: 80.4780 },
-  'Nallapadu Gate':            { lat: 16.2680, lng: 80.5050 },
+  // ── Campus ────────────────────────────────────────────────────────────────
+  'Vignan LARA — Main Campus':     { lat: 16.2356, lng: 80.5605 },
+  'VLITS Main Gate':               { lat: 16.2360, lng: 80.5600 },
+  'Hostel Block — VLITS':          { lat: 16.2350, lng: 80.5610 },
+  // ── Vadlamudi area ────────────────────────────────────────────────────────
+  'Vadlamudi Bus Stand':           { lat: 16.2370, lng: 80.5580 },
+  'Vadlamudi Junction':            { lat: 16.2380, lng: 80.5560 },
+  'Ippatam Village':               { lat: 16.2500, lng: 80.5500 },
+  // ── Guntur city ───────────────────────────────────────────────────────────
+  'Guntur RTC Complex':            { lat: 16.3070, lng: 80.4370 },
+  'Brodipet Stop':                 { lat: 16.2890, lng: 80.4780 },
+  'Arundelpet Junction':           { lat: 16.3040, lng: 80.4560 },
+  'Guntur Highway Gate':           { lat: 16.2950, lng: 80.4700 },
+  'Nallapadu Gate':                { lat: 16.2680, lng: 80.5050 },
+  // ── Chebrolu area ─────────────────────────────────────────────────────────
+  'Chebrolu Bus Stand':            { lat: 16.2100, lng: 80.5240 },
+  'Chebrolu Cross Roads':          { lat: 16.2110, lng: 80.5250 },
+  'Thullur Village':               { lat: 16.2200, lng: 80.5380 },
+  // ── Tenali area ───────────────────────────────────────────────────────────
+  'Tenali Bus Stand':              { lat: 16.2400, lng: 80.6440 },
+  'Tenali Railway Station Stop':   { lat: 16.2440, lng: 80.6400 },
+  'Tenali Road Stop':              { lat: 16.2390, lng: 80.6450 },
+  'Pedaparupudi Junction':         { lat: 16.2420, lng: 80.6100 },
+  'Kollipara Village Stop':        { lat: 16.2300, lng: 80.5900 },
+  'Kolluru Village':               { lat: 16.2350, lng: 80.6300 },
+  // ── Amaravati / Mangalagiri ───────────────────────────────────────────────
+  'Amaravati Capital Stop':        { lat: 16.5165, lng: 80.5159 },
+  'Undavalli Junction':            { lat: 16.4890, lng: 80.5940 },
+  'Tadepalli Gate':                { lat: 16.4820, lng: 80.6020 },
+  'Mangalagiri Bypass':            { lat: 16.4300, lng: 80.5580 },
+  // ── Narasaraopeta (~60 km NW) ────────────────────────────────────────────
+  'Narasaraopeta Bus Stand':       { lat: 16.2253, lng: 80.0655 },
+  'Sattenapalli Junction':         { lat: 16.3916, lng: 80.1511 },
+  'Piduguralla Stop':              { lat: 16.4730, lng: 79.8870 },
+  'Vinukonda Road Stop':           { lat: 16.0539, lng: 79.7366 },
+  // ── Bapatla (~55 km south) ────────────────────────────────────────────────
+  'Bapatla Bus Stand':             { lat: 15.8966, lng: 80.4604 },
+  'Bapatla Railway Station Stop':  { lat: 15.9010, lng: 80.4580 },
+  'Cherukupalli Junction':         { lat: 16.0500, lng: 80.3900 },
+  // ── Repalle ───────────────────────────────────────────────────────────────
+  'Repalle Bus Stand':             { lat: 16.0170, lng: 80.8280 },
+  'Karlapalem Stop':               { lat: 16.0700, lng: 80.6900 },
+  'Nizampatnam Road Stop':         { lat: 15.9030, lng: 80.6770 },
+  // ── Ponnuru (~30 km SE) ───────────────────────────────────────────────────
+  'Ponnuru Bus Stand':             { lat: 16.0655, lng: 80.5520 },
+  'Muppalla Village':              { lat: 16.1500, lng: 80.5700 },
+  'Bhattiprolu Stop':              { lat: 16.1050, lng: 80.5850 },
+  // ── Gollapudi / Vijayawada ────────────────────────────────────────────────
+  'Gollapudi Bus Stop':            { lat: 16.5000, lng: 80.5720 },
+  'Vijayawada Bypass':             { lat: 16.5150, lng: 80.6000 },
+  'Kankipadu Road Stop':           { lat: 16.4300, lng: 80.6500 },
 };
 
 // ETA calculation from lat/lng using stop sequence
+// Improvements: road factor, dwell time per stop, speed floor, peak hour penalty
 // Accepts optional extraCoords map (DB stop coords) to supplement static STOP_COORDS
 export const calcStopETAs = (busLat, busLng, stopSequence, speedKmh = 30, extraCoords = {}) => {
   if (!busLat || !busLng || !stopSequence?.length) return {};
+
+  const ROAD_FACTOR  = 1.35;  // road distance ≈ 35% longer than straight-line
+  const DWELL_MINS   = 1.5;   // minutes dwell at each intermediate stop
+  const MIN_SPEED    = 25;    // floor when bus is slow/stopped (km/h)
+  const PEAK_PENALTY = 0.15;  // 15% extra during 7–9 AM school rush
+
+  const effectiveSpeed = Math.min(60, Math.max(MIN_SPEED, speedKmh || MIN_SPEED));
+
+  const hour = new Date().getHours();
+  const peakMult = (hour >= 7 && hour < 9) ? (1 + PEAK_PENALTY) : 1;
+
   const busPos = { lat: busLat, lng: busLng };
-  const etas = {};
-  let distKm = 0, prev = busPos;
-  for (const stopName of stopSequence) {
-    const coord = extraCoords[stopName] || STOP_COORDS[stopName];
+  const etas   = {};
+  let travelMins = 0;
+  let prev       = busPos;
+
+  for (let i = 0; i < stopSequence.length; i++) {
+    const stopName = stopSequence[i];
+    const coord    = extraCoords[stopName] || STOP_COORDS[stopName];
     if (!coord) continue;
-    distKm += haversineKm(prev, coord);
-    etas[stopName] = Math.max(0, Math.round((distKm / speedKmh) * 60));
+
+    const segKm   = haversineKm(prev, coord) * ROAD_FACTOR;
+    travelMins   += (segKm / effectiveSpeed) * 60 * peakMult;
+
+    // Dwell at every stop except the last
+    if (i < stopSequence.length - 1) travelMins += DWELL_MINS;
+
+    etas[stopName] = Math.max(0, Math.round(travelMins));
     prev = coord;
   }
   return etas;
@@ -477,9 +538,15 @@ export const AppProvider = ({ children }) => {
   }, [currentUser?.token]);
 
   // Fetch buses on login (initial full load)
+  // Also fetch institution campus coords so maps show the correct pinned location
   useEffect(() => {
-    if (currentUser?.token) fetchBuses();
-    else setBuses([]);
+    if (currentUser?.token) {
+      fetchBuses();
+      fetchBoardingStops();
+      fetchInstitutionCampus(currentUser); // inject admin-pinned campus into dbStopCoords
+    } else {
+      setBuses([]);
+    }
   }, [currentUser?.token, fetchBuses]);
 
   // ── Real-time bus updates via Socket.io ───────────────────────────────────
@@ -489,10 +556,15 @@ export const AppProvider = ({ children }) => {
     if (!currentUser?.token || !currentUser?.institutionId) return;
 
     const socket = socketIO(SOCKET_URL, {
-      transports:        ['websocket', 'polling'],
-      auth:              { token: currentUser.token },
-      reconnectionDelay: 2000,
-      reconnectionAttempts: 10,
+      // Start with polling, upgrade to WebSocket once connection is stable.
+      // This prevents the "WebSocket closed before connection established" error
+      // that occurs when WebSocket is tried first on a cold server start.
+      transports:           ['polling', 'websocket'],
+      auth:                 { token: currentUser.token },
+      reconnectionDelay:    3000,
+      reconnectionDelayMax: 10000,
+      reconnectionAttempts: 15,
+      timeout:              10000,
     });
 
     // Join institution room so we only receive our own data
@@ -757,18 +829,47 @@ export const AppProvider = ({ children }) => {
   // - Driver views use attendance API, not this array
   const [students, setStudents] = useState([]);
 
-  // 3. Boarding Point Management State — Vignan's LARA campus stops
+  // 3. Boarding Point Management State — all real stops on routes to Vignan LARA
   const [boardingStops, setBoardingStops] = useState([
-    { id: 'BST01', name: 'Vadlamudi Bus Stand',       studentCount: 15, avgPickupTime: '07:33 AM', x: 60,         y: 60,         suggestMerge: false },
-    { id: 'BST02', name: 'Guntur Highway Gate',        studentCount: 8,  avgPickupTime: '07:46 AM', x: 300,        y: 140,        suggestMerge: false },
-    { id: 'BST03', name: 'VLITS Main Gate',            studentCount: 18, avgPickupTime: '07:59 AM', x: 530,        y: 230,        suggestMerge: false },
-    { id: 'BST04', name: 'Tenali Road Stop',           studentCount: 12, avgPickupTime: '07:40 AM', x: 740,        y: 50,         suggestMerge: false },
-    { id: 'BST05', name: 'Pedaparupudi Junction',      studentCount: 3,  avgPickupTime: '07:54 AM', x: 640,        y: 155,        suggestMerge: true, mergeWith: 'VLITS Main Gate' },
-    { id: 'BST06', name: 'Chebrolu Cross Roads',       studentCount: 14, avgPickupTime: '08:11 AM', x: 610,        y: 250,        suggestMerge: false },
-    { id: 'BST07', name: 'Kollipara Village Stop',     studentCount: 22, avgPickupTime: '07:47 AM', x: 60,         y: 400,        suggestMerge: false },
-    { id: 'BST08', name: 'Mangalagiri Bypass',         studentCount: 19, avgPickupTime: '08:03 AM', x: 300,        y: 310,        suggestMerge: false },
-    { id: 'BST09', name: 'Hostel Block — VLITS',       studentCount: 2,  avgPickupTime: '08:15 AM', x: 540,        y: 230,        suggestMerge: true, mergeWith: 'Vignan LARA — Main Campus' },
-    { id: 'BST10', name: 'Vignan LARA — Main Campus',  studentCount: 0,  avgPickupTime: '08:25 AM', x: 680,        y: 320,        suggestMerge: false }
+    { id: 'BST01', name: 'Guntur RTC Complex',           studentCount: 22, avgPickupTime: '06:45 AM', suggestMerge: false },
+    { id: 'BST02', name: 'Arundelpet Junction',          studentCount: 8,  avgPickupTime: '06:52 AM', suggestMerge: false },
+    { id: 'BST03', name: 'Brodipet Stop',                studentCount: 14, avgPickupTime: '06:55 AM', suggestMerge: false },
+    { id: 'BST04', name: 'Guntur Highway Gate',          studentCount: 18, avgPickupTime: '07:05 AM', suggestMerge: false },
+    { id: 'BST05', name: 'Nallapadu Gate',               studentCount: 12, avgPickupTime: '07:18 AM', suggestMerge: false },
+    { id: 'BST06', name: 'Ippatam Village',              studentCount: 6,  avgPickupTime: '07:28 AM', suggestMerge: false },
+    { id: 'BST07', name: 'Vadlamudi Bus Stand',          studentCount: 15, avgPickupTime: '07:35 AM', suggestMerge: false },
+    { id: 'BST08', name: 'Vadlamudi Junction',           studentCount: 5,  avgPickupTime: '07:38 AM', suggestMerge: true, mergeWith: 'Vadlamudi Bus Stand' },
+    { id: 'BST09', name: 'Chebrolu Bus Stand',           studentCount: 10, avgPickupTime: '07:40 AM', suggestMerge: false },
+    { id: 'BST10', name: 'Chebrolu Cross Roads',         studentCount: 14, avgPickupTime: '07:42 AM', suggestMerge: true, mergeWith: 'Chebrolu Bus Stand' },
+    { id: 'BST11', name: 'Thullur Village',              studentCount: 4,  avgPickupTime: '07:32 AM', suggestMerge: false },
+    { id: 'BST12', name: 'Tenali Bus Stand',             studentCount: 20, avgPickupTime: '07:10 AM', suggestMerge: false },
+    { id: 'BST13', name: 'Tenali Railway Station Stop',  studentCount: 9,  avgPickupTime: '07:13 AM', suggestMerge: true, mergeWith: 'Tenali Bus Stand' },
+    { id: 'BST14', name: 'Kolluru Village',              studentCount: 7,  avgPickupTime: '07:22 AM', suggestMerge: false },
+    { id: 'BST15', name: 'Pedaparupudi Junction',        studentCount: 11, avgPickupTime: '07:28 AM', suggestMerge: false },
+    { id: 'BST16', name: 'Kollipara Village Stop',       studentCount: 16, avgPickupTime: '07:32 AM', suggestMerge: false },
+    { id: 'BST17', name: 'Amaravati Capital Stop',       studentCount: 25, avgPickupTime: '06:30 AM', suggestMerge: false },
+    { id: 'BST18', name: 'Undavalli Junction',           studentCount: 13, avgPickupTime: '06:45 AM', suggestMerge: false },
+    { id: 'BST19', name: 'Tadepalli Gate',               studentCount: 11, avgPickupTime: '06:50 AM', suggestMerge: false },
+    { id: 'BST20', name: 'Mangalagiri Bypass',           studentCount: 17, avgPickupTime: '07:00 AM', suggestMerge: false },
+    { id: 'BST21', name: 'Narasaraopeta Bus Stand',      studentCount: 18, avgPickupTime: '06:00 AM', suggestMerge: false },
+    { id: 'BST22', name: 'Sattenapalli Junction',        studentCount: 9,  avgPickupTime: '06:30 AM', suggestMerge: false },
+    { id: 'BST23', name: 'Piduguralla Stop',             studentCount: 5,  avgPickupTime: '05:50 AM', suggestMerge: false },
+    { id: 'BST24', name: 'Vinukonda Road Stop',          studentCount: 4,  avgPickupTime: '05:30 AM', suggestMerge: false },
+    { id: 'BST25', name: 'Bapatla Bus Stand',            studentCount: 20, avgPickupTime: '06:15 AM', suggestMerge: false },
+    { id: 'BST26', name: 'Bapatla Railway Station Stop', studentCount: 8,  avgPickupTime: '06:18 AM', suggestMerge: true, mergeWith: 'Bapatla Bus Stand' },
+    { id: 'BST27', name: 'Cherukupalli Junction',        studentCount: 6,  avgPickupTime: '06:40 AM', suggestMerge: false },
+    { id: 'BST28', name: 'Repalle Bus Stand',            studentCount: 15, avgPickupTime: '06:00 AM', suggestMerge: false },
+    { id: 'BST29', name: 'Karlapalem Stop',              studentCount: 7,  avgPickupTime: '06:25 AM', suggestMerge: false },
+    { id: 'BST30', name: 'Nizampatnam Road Stop',        studentCount: 5,  avgPickupTime: '06:10 AM', suggestMerge: false },
+    { id: 'BST31', name: 'Ponnuru Bus Stand',            studentCount: 19, avgPickupTime: '06:20 AM', suggestMerge: false },
+    { id: 'BST32', name: 'Muppalla Village',             studentCount: 8,  avgPickupTime: '06:35 AM', suggestMerge: false },
+    { id: 'BST33', name: 'Bhattiprolu Stop',             studentCount: 6,  avgPickupTime: '06:45 AM', suggestMerge: false },
+    { id: 'BST34', name: 'Gollapudi Bus Stop',           studentCount: 12, avgPickupTime: '06:40 AM', suggestMerge: false },
+    { id: 'BST35', name: 'Vijayawada Bypass',            studentCount: 8,  avgPickupTime: '06:50 AM', suggestMerge: false },
+    { id: 'BST36', name: 'Kankipadu Road Stop',          studentCount: 6,  avgPickupTime: '07:00 AM', suggestMerge: false },
+    { id: 'BST37', name: 'VLITS Main Gate',              studentCount: 3,  avgPickupTime: '07:55 AM', suggestMerge: true, mergeWith: 'Vignan LARA — Main Campus' },
+    { id: 'BST38', name: 'Hostel Block — VLITS',         studentCount: 2,  avgPickupTime: '07:58 AM', suggestMerge: true, mergeWith: 'Vignan LARA — Main Campus' },
+    { id: 'BST39', name: 'Vignan LARA — Main Campus',   studentCount: 0,  avgPickupTime: '08:00 AM', suggestMerge: false },
   ]);
 
   // 4. Alerts state — starts empty, populated by real events
@@ -1276,15 +1377,40 @@ export const AppProvider = ({ children }) => {
       const res = await fetch(`${API}/boarding_stops`);
       if (!res.ok) return;
       const data = await res.json();
-      // Save names (for dropdowns)
-      setBoardingStopsFromDB(data.map(s => s.name));
-      // Save coords keyed by name (for maps) — only for stops that have GPS data
+      // Deduplicate stop names before storing (DB may have duplicates from old + new seeds)
+      const uniqueNames = [...new Set(data.map(s => s.name))];
+      setBoardingStopsFromDB(uniqueNames);
       const coords = {};
       data.forEach(s => {
         if (s.lat && s.lng) coords[s.name] = { lat: s.lat, lng: s.lng };
       });
       setDbStopCoords(coords);
-    } catch { /* keep empty — AuthView falls back to static list */ }
+    } catch { /* keep empty */ }
+  }, []);
+
+  // ── Fetch institution campus coords and inject into dbStopCoords ──────────
+  // Called after login so the campus marker shows the admin-pinned location.
+  const fetchInstitutionCampus = useCallback(async (user) => {
+    if (!user?.institutionId || !user?.token) return;
+    try {
+      const res = await fetch(`${API}/institutions/${user.institutionId}`, {
+        headers: { Authorization: `Bearer ${user.token}` }
+      });
+      if (!res.ok) return;
+      const inst = await res.json();
+      if (!inst.campusLat || !inst.campusLng) return;
+
+      // Inject admin-pinned campus coords into dbStopCoords
+      // This overrides any hardcoded STOP_COORDS value for the campus
+      setDbStopCoords(prev => ({
+        ...prev,
+        'Vignan LARA — Main Campus': { lat: inst.campusLat, lng: inst.campusLng },
+        'VLITS Main Gate':           { lat: inst.campusLat, lng: inst.campusLng },
+        'Hostel Block — VLITS':      { lat: inst.campusLat + 0.0003, lng: inst.campusLng + 0.0002 },
+        // Also store under campus name from institution record
+        ...(inst.campusName ? { [inst.campusName]: { lat: inst.campusLat, lng: inst.campusLng } } : {}),
+      }));
+    } catch { /* fallback to STOP_COORDS */ }
   }, []);
 
   // Fetch stops when app loads (needed during signup — no token yet)
@@ -1582,6 +1708,7 @@ export const AppProvider = ({ children }) => {
       boardingStopsFromDB,
       dbStopCoords,
       fetchBoardingStops,
+      fetchInstitutionCampus,
       suggestBoardingStop,
       predictBoarding,
       predictAllStops,

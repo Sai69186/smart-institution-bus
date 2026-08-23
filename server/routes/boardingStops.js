@@ -58,7 +58,7 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
     const stop = await BoardingStop.findByIdAndUpdate(
       req.params.id,
       { $set: updates },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!stop) return res.status(404).json({ message: 'Stop not found.' });
     res.json(stop);

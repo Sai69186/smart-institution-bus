@@ -102,9 +102,18 @@ const busColor = (status) => {
   return '#6366f1';
 };
 
-// ── Route colours per route name ─────────────────────────────────────────────
+// ── Route colours — distinct palette for easy identification ────────────────
 const ROUTE_COLORS = [
-  '#6366f1','#06b6d4','#10b981','#f59e0b','#ec4899'
+  '#6366f1',  // indigo   — Route A
+  '#06b6d4',  // cyan     — Route B
+  '#10b981',  // emerald  — Route C
+  '#f59e0b',  // amber    — Route D
+  '#ec4899',  // pink     — Route E
+  '#f97316',  // orange   — Route F
+  '#8b5cf6',  // violet   — Route G
+  '#ef4444',  // red      — Route H
+  '#14b8a6',  // teal     — Route I
+  '#84cc16',  // lime     — Route J
 ];
 
 /**
@@ -183,33 +192,57 @@ const FleetMap = ({
 
   // Fetch OSRM road path for a single bus (throttled)
   const fetchRoadPath = useCallback(async (bus, straightPath) => {
-    if (!bus?.gpsLat || !bus?.gpsLng || straightPath.length < 2) return;
+    if (!straightPath || straightPath.length < 2) return;
 
     const busId  = bus.id;
     const now    = Date.now();
     const last   = lastFetchRef.current[busId];
-    const curPos = [bus.gpsLat, bus.gpsLng];
+    const curPos = bus.gpsLat && bus.gpsLng
+      ? [bus.gpsLat, bus.gpsLng]
+      : straightPath[0];
 
     if (last) {
       const moved = distMeters([last.lat, last.lng], curPos);
       const aged  = now - last.ts;
-      if (moved < THROTTLE_METERS && aged < THROTTLE_MS) return;
+      // If path didn't change AND bus hasn't moved much AND fetch is recent, skip
+      if (moved < THROTTLE_METERS && aged < THROTTLE_MS && osrmPaths[busId]) return;
     }
 
-    lastFetchRef.current[busId] = { lat: bus.gpsLat, lng: bus.gpsLng, ts: now };
+    lastFetchRef.current[busId] = { lat: curPos[0], lng: curPos[1], ts: now };
 
     const roadPath = await fetchOSRMPath(straightPath);
     if (roadPath) {
       setOsrmPaths(prev => ({ ...prev, [busId]: roadPath }));
     }
-  }, []);
+  }, [osrmPaths]);
 
-  // Trigger OSRM fetch whenever selected bus GPS changes
+  // Trigger OSRM fetch whenever selected bus GPS changes OR when selection changes
+  // Also fetch for planned route (no GPS yet) so road path shows before driver starts
   useEffect(() => {
     if (!selectedBus) return;
     const straight = buildRoutePath(selectedBus);
-    fetchRoadPath(selectedBus, straight);
-  }, [selectedBus?.gpsLat, selectedBus?.gpsLng, selectedBus?.remainingStops?.length]);
+    if (straight.length >= 2) {
+      fetchRoadPath(selectedBus, straight);
+    }
+  }, [
+    selectedBus?.id,
+    selectedBus?.gpsLat,
+    selectedBus?.gpsLng,
+    selectedBus?.remainingStops?.length,
+    selectedBus?.stopSequence?.join(','),
+  ]);
+
+  // Also fetch road paths for other visible buses (so fleet view shows real roads)
+  useEffect(() => {
+    if (singleBus) return; // skip in driver mode — only one bus matters
+    for (const bus of visibleBuses) {
+      if (bus.id === selectedBus?.id) continue; // already handled above
+      const straight = buildRoutePath(bus);
+      if (straight.length >= 2 && !osrmPaths[bus.id]) {
+        fetchRoadPath(bus, straight);
+      }
+    }
+  }, [visibleBuses.map(b => b.id).join(',')]); // re-run when bus list changes
 
   // Map center — follow selected bus live GPS, else first known stop, else AP default
   const center = useMemo(() => {
@@ -253,20 +286,17 @@ const FleetMap = ({
 
           return (
             <React.Fragment key={bus.id}>
-              {/* Route polyline — road-snapped if OSRM path available, else straight lines */}
+              {/* Route polyline — road-snapped via OSRM, fallback to straight lines */}
               {routePath.length > 1 && (() => {
-                // Use road-snapped path for selected bus, straight lines for others
-                const drawPath = (isSelected && osrmPaths[bus.id])
-                  ? osrmPaths[bus.id]
-                  : routePath;
+                const drawPath = osrmPaths[bus.id] || routePath;
                 return (
                   <Polyline
                     positions={drawPath}
                     pathOptions={{
                       color:     isSelected ? busColor(bus.status) : color,
-                      weight:    isSelected ? 5 : 2,
-                      opacity:   isSelected ? 0.85 : 0.35,
-                      dashArray: isSelected ? null : '6 4',
+                      weight:    isSelected ? 6 : 4,
+                      opacity:   isSelected ? 0.95 : 0.75,
+                      dashArray: null,   // solid line for ALL buses
                     }}
                   />
                 );

@@ -75,8 +75,78 @@ router.put('/me/gps', protect, driverOnly,
     if (!lat || !lng) return res.status(400).json({ message: 'lat and lng are required.' });
 
     const canvas   = gpsToCanvas(lat, lng);
-    const stopETAs = calcStopETAs(lat, lng, bus.stopSequence, speed || bus.speed || 30);
-    const nextStop = bus.stopSequence.find(s => stopETAs[s] > 0) || bus.stopSequence[bus.stopSequence.length - 1] || '';
+
+    // ── Algorithm-based ETA via Python service ────────────────────────────
+    // Build stop list with real GPS coords for the Python optimizer
+    const PYTHON = process.env.PYTHON_SERVICE_URL || 'http://localhost:5001';
+    const stopCoordsMap = {};
+    try {
+      const BoardingStop = require('../models/BoardingStop');
+      const dbStops = await BoardingStop.find({ institutionId: bus.institutionId, isActive: true });
+      dbStops.forEach(s => { stopCoordsMap[s.name] = { lat: s.lat, lng: s.lng }; });
+    } catch { /* fallback to built-in coords */ }
+
+    // Determine weather for traffic factor (default Sunny)
+    const hour = new Date().getHours();
+    const isRush = hour >= 7 && hour < 9;
+
+    // Build stop objects for Python optimizer
+    const { STOP_COORDS: SERVER_STOPS } = require('../utils/geo');
+    const stopObjects = bus.stopSequence
+      .map(name => {
+        const coord = stopCoordsMap[name] || SERVER_STOPS[name];
+        if (!coord) return null;
+        return { name, lat: coord.lat, lng: coord.lng };
+      })
+      .filter(Boolean);
+
+    // Call Python NN+2opt optimizer to get algorithm-based ETAs per stop
+    let stopETAs = {};
+    let algoEtaMins = null;
+    if (stopObjects.length >= 2) {
+      try {
+        const { default: fetch } = await import('node-fetch');
+        const optRes = await fetch(`${PYTHON}/optimize/route`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            algorithm: 'NN2opt',
+            stops: stopObjects,
+            bus_lat: lat,
+            bus_lng: lng,
+            traffic_avoidance: isRush,
+            weather: 'Sunny',
+          }),
+          signal: AbortSignal.timeout(3000), // 3s timeout, fallback if Python is down
+        });
+        if (optRes.ok) {
+          const optData = await optRes.json();
+          algoEtaMins = optData.eta_mins;
+          // Distribute ETAs proportionally across the path
+          const path   = optData.path || [];
+          const totalKm = optData.total_km || 1;
+          let cumKm = 0;
+          let prevCoord = { lat, lng };
+          for (const stopName of path) {
+            const coord = stopCoordsMap[stopName] || SERVER_STOPS[stopName];
+            if (!coord) continue;
+            const dx = coord.lat - prevCoord.lat;
+            const dy = coord.lng - prevCoord.lng;
+            cumKm += Math.sqrt(dx*dx + dy*dy) * 111; // rough km
+            const fraction = Math.min(1, cumKm / (totalKm / 1.35)); // adjust for road factor
+            stopETAs[stopName] = Math.max(0, Math.round(algoEtaMins * fraction));
+            prevCoord = coord;
+          }
+        }
+      } catch { /* Python service down — fall through to built-in */ }
+    }
+
+    // Fallback to improved haversine ETAs if Python is unavailable
+    if (Object.keys(stopETAs).length === 0) {
+      stopETAs = calcStopETAs(lat, lng, bus.stopSequence, speed || bus.speed || 30);
+    }
+
+    const nextStop  = bus.stopSequence.find(s => stopETAs[s] > 0) || bus.stopSequence[bus.stopSequence.length - 1] || '';
     const etaToNext = stopETAs[nextStop] || 0;
 
     // Compute remaining stops using 150m geofence — skips already-passed stops

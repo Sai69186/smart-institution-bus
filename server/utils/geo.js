@@ -3,9 +3,10 @@
  * Imported by: routes/buses.js, routes/allocation.js, routes/optimizer.js
  */
 
-// ── Vignan LARA bounding box for canvas projection ───────────────────────────
+// ── Expanded bounding box — covers all routes to Vignan LARA ─────────────────
+// NW: Narasaraopeta (16.22°N, 80.06°E) → SE: Bapatla/Repalle (15.89°N, 80.83°E)
 const CANVAS_W = 800, CANVAS_H = 480;
-const GEO = { topLat: 16.2500, botLat: 16.2200, leftLng: 80.5400, rightLng: 80.5800 };
+const GEO = { topLat: 16.6000, botLat: 15.8000, leftLng: 79.6000, rightLng: 81.0000 };
 
 /** Convert GPS lat/lng to canvas x/y */
 const gpsToCanvas = (lat, lng) => ({
@@ -13,24 +14,49 @@ const gpsToCanvas = (lat, lng) => ({
   y: Math.round(((lat - GEO.topLat)   / (GEO.botLat   - GEO.topLat)) * CANVAS_H),
 });
 
-// ── Known stop GPS coordinates ────────────────────────────────────────────────
+// ── Real GPS coordinates for stops on routes to Vignan LARA (Vadlamudi) ──────
+// Sources: Wikipedia, OpenStreetMap, latlong.net
 const STOP_COORDS = {
-  'Vadlamudi Bus Stand':       { lat: 16.2472, lng: 80.5418 },
-  'Guntur Highway Gate':       { lat: 16.2420, lng: 80.5510 },
-  'VLITS Main Gate':           { lat: 16.2365, lng: 80.5590 },
-  'Tenali Road Stop':          { lat: 16.2488, lng: 80.5762 },
-  'Pedaparupudi Junction':     { lat: 16.2440, lng: 80.5670 },
-  'Chebrolu Cross Roads':      { lat: 16.2390, lng: 80.5640 },
-  'Kollipara Village Stop':    { lat: 16.2318, lng: 80.5428 },
-  'Mangalagiri Bypass':        { lat: 16.2350, lng: 80.5530 },
-  'Hostel Block — VLITS':      { lat: 16.2355, lng: 80.5600 },
-  'Vignan LARA — Main Campus': { lat: 16.2345, lng: 80.5613 },
-  'Amaravati Capital Stop':    { lat: 16.2610, lng: 80.5230 },
-  'Undavalli Junction':        { lat: 16.2510, lng: 80.5340 },
-  'Tadepalli Gate':            { lat: 16.2455, lng: 80.5420 },
-  'Guntur RTC Complex':        { lat: 16.3070, lng: 80.4370 },
-  'Brodipet Stop':             { lat: 16.2890, lng: 80.4780 },
-  'Nallapadu Gate':            { lat: 16.2680, lng: 80.5050 },
+  'Vignan LARA — Main Campus':     { lat: 16.2356, lng: 80.5605 },
+  'VLITS Main Gate':               { lat: 16.2360, lng: 80.5600 },
+  'Hostel Block — VLITS':          { lat: 16.2350, lng: 80.5610 },
+  'Vadlamudi Bus Stand':           { lat: 16.2370, lng: 80.5580 },
+  'Vadlamudi Junction':            { lat: 16.2380, lng: 80.5560 },
+  'Ippatam Village':               { lat: 16.2500, lng: 80.5500 },
+  'Guntur RTC Complex':            { lat: 16.3070, lng: 80.4370 },
+  'Brodipet Stop':                 { lat: 16.2890, lng: 80.4780 },
+  'Arundelpet Junction':           { lat: 16.3040, lng: 80.4560 },
+  'Guntur Highway Gate':           { lat: 16.2950, lng: 80.4700 },
+  'Nallapadu Gate':                { lat: 16.2680, lng: 80.5050 },
+  'Chebrolu Bus Stand':            { lat: 16.2100, lng: 80.5240 },
+  'Chebrolu Cross Roads':          { lat: 16.2110, lng: 80.5250 },
+  'Thullur Village':               { lat: 16.2200, lng: 80.5380 },
+  'Tenali Bus Stand':              { lat: 16.2400, lng: 80.6440 },
+  'Tenali Railway Station Stop':   { lat: 16.2440, lng: 80.6400 },
+  'Tenali Road Stop':              { lat: 16.2390, lng: 80.6450 },
+  'Pedaparupudi Junction':         { lat: 16.2420, lng: 80.6100 },
+  'Kollipara Village Stop':        { lat: 16.2300, lng: 80.5900 },
+  'Kolluru Village':               { lat: 16.2350, lng: 80.6300 },
+  'Amaravati Capital Stop':        { lat: 16.5165, lng: 80.5159 },
+  'Undavalli Junction':            { lat: 16.4890, lng: 80.5940 },
+  'Tadepalli Gate':                { lat: 16.4820, lng: 80.6020 },
+  'Mangalagiri Bypass':            { lat: 16.4300, lng: 80.5580 },
+  'Narasaraopeta Bus Stand':       { lat: 16.2253, lng: 80.0655 },
+  'Sattenapalli Junction':         { lat: 16.3916, lng: 80.1511 },
+  'Piduguralla Stop':              { lat: 16.4730, lng: 79.8870 },
+  'Vinukonda Road Stop':           { lat: 16.0539, lng: 79.7366 },
+  'Bapatla Bus Stand':             { lat: 15.8966, lng: 80.4604 },
+  'Bapatla Railway Station Stop':  { lat: 15.9010, lng: 80.4580 },
+  'Cherukupalli Junction':         { lat: 16.0500, lng: 80.3900 },
+  'Repalle Bus Stand':             { lat: 16.0170, lng: 80.8280 },
+  'Karlapalem Stop':               { lat: 16.0700, lng: 80.6900 },
+  'Nizampatnam Road Stop':         { lat: 15.9030, lng: 80.6770 },
+  'Ponnuru Bus Stand':             { lat: 16.0655, lng: 80.5520 },
+  'Muppalla Village':              { lat: 16.1500, lng: 80.5700 },
+  'Bhattiprolu Stop':              { lat: 16.1050, lng: 80.5850 },
+  'Gollapudi Bus Stop':            { lat: 16.5000, lng: 80.5720 },
+  'Vijayawada Bypass':             { lat: 16.5150, lng: 80.6000 },
+  'Kankipadu Road Stop':           { lat: 16.4300, lng: 80.6500 },
 };
 
 /**
@@ -53,24 +79,54 @@ const haversineKm = (a, b) => {
  * Calculate ETAs (minutes) from the bus's current GPS position to each
  * remaining stop in the route sequence.
  *
- * @param {number} busLat  — current bus latitude
- * @param {number} busLng  — current bus longitude
- * @param {string[]} stopSequence — ordered array of stop names
- * @param {number} speedKmh — current speed (default 30 km/h)
+ * Improvements over simple haversine:
+ *  - Road factor (1.35x): real road distance is ~35% longer than crow-flies
+ *  - Dwell time: 1.5 min per intermediate stop for boarding/alighting
+ *  - Speed floor: if bus reports 0 or very low speed, use 25 km/h average
+ *  - Peak hour penalty: 7–9 AM adds 15% travel time (school rush)
+ *
+ * @param {number}   busLat        — current bus latitude
+ * @param {number}   busLng        — current bus longitude
+ * @param {string[]} stopSequence  — ordered array of stop names
+ * @param {number}   speedKmh      — current reported speed (km/h)
+ * @param {Object}   extraCoords   — optional {stopName: {lat,lng}} from DB
  * @returns {Object} map of stopName → minutes
  */
-const calcStopETAs = (busLat, busLng, stopSequence, speedKmh = 30) => {
+const calcStopETAs = (busLat, busLng, stopSequence, speedKmh = 30, extraCoords = {}) => {
   if (!busLat || !busLng || !stopSequence?.length) return {};
+
+  const ROAD_FACTOR   = 1.35;   // highway road distance ≈ 35% more than straight line
+  const DWELL_MINS    = 1.5;    // minutes per intermediate stop
+  const MIN_SPEED     = 25;     // floor speed when bus is slow/stopped (km/h)
+  const PEAK_PENALTY  = 0.15;   // 15% extra time during 7–9 AM peak
+
+  // Use effective speed: at least MIN_SPEED, at most 60 km/h on these roads
+  const effectiveSpeed = Math.min(60, Math.max(MIN_SPEED, speedKmh || MIN_SPEED));
+
+  // Peak hour check (7:00–9:00 AM local time)
+  const hour = new Date().getHours();
+  const peakMultiplier = (hour >= 7 && hour < 9) ? (1 + PEAK_PENALTY) : 1;
+
   const busPos = { lat: busLat, lng: busLng };
   const etas   = {};
-  let distKm   = 0;
-  let prev     = busPos;
+  let travelMins = 0;
+  let prev       = busPos;
 
-  for (const stopName of stopSequence) {
-    const coord = STOP_COORDS[stopName];
+  for (let i = 0; i < stopSequence.length; i++) {
+    const stopName = stopSequence[i];
+    const coord    = extraCoords[stopName] || STOP_COORDS[stopName];
     if (!coord) continue;
-    distKm += haversineKm(prev, coord);
-    etas[stopName] = Math.max(0, Math.round((distKm / speedKmh) * 60));
+
+    // Road distance = straight-line × road factor
+    const segKm      = haversineKm(prev, coord) * ROAD_FACTOR;
+    const segMins    = (segKm / effectiveSpeed) * 60 * peakMultiplier;
+    travelMins      += segMins;
+
+    // Add dwell time at every stop except the last (campus)
+    const isLast = i === stopSequence.length - 1;
+    if (!isLast) travelMins += DWELL_MINS;
+
+    etas[stopName] = Math.max(0, Math.round(travelMins));
     prev = coord;
   }
   return etas;

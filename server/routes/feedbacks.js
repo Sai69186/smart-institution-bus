@@ -48,7 +48,7 @@ router.put('/:id/status', protect, adminOnly, async (req, res) => {
     const feedback = await Feedback.findByIdAndUpdate(
       req.params.id,
       { $set: { status, ...(adminNote !== undefined && { adminNote }) } },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!feedback) return res.status(404).json({ message: 'Feedback not found.' });
     res.json({ feedback });
