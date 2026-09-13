@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { SkeletonTable } from './SkeletonLoader';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { API_URL as API } from '../utils/config';
 
 const EMPTY_FORM = {
   studentId: '', name: '', email: '', phone: '',

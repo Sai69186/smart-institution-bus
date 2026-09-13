@@ -2,7 +2,7 @@ import React, { useState, useContext } from 'react';
 import { Lock, Eye, EyeOff, CheckCircle } from 'lucide-react';
 import { AppContext } from '../context/AppContext';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { API_URL as API } from '../utils/config';
 
 /**
  * Shown automatically when currentUser.mustChangePassword === true.

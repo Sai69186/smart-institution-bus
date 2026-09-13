@@ -74,6 +74,17 @@ router.put('/me/gps', protect, driverOnly,
     const { lat, lng, speed, fuel } = req.body;
     if (!lat || !lng) return res.status(400).json({ message: 'lat and lng are required.' });
 
+    // ── Coordinate plausibility guard ─────────────────────────────────────────
+    // Reject obviously wrong coordinates (null island, out-of-country).
+    // Bounding box covers Andhra Pradesh + Telangana + reasonable buffer.
+    const LAT_MIN = 12.0, LAT_MAX = 20.0;
+    const LNG_MIN = 76.0, LNG_MAX = 85.5;
+    if (lat < LAT_MIN || lat > LAT_MAX || lng < LNG_MIN || lng > LNG_MAX) {
+      return res.status(400).json({
+        message: `GPS coordinates (${lat}, ${lng}) are outside the expected service area.`
+      });
+    }
+
     const canvas   = gpsToCanvas(lat, lng);
 
     // ── Algorithm-based ETA via Python service ────────────────────────────
@@ -146,11 +157,24 @@ router.put('/me/gps', protect, driverOnly,
       stopETAs = calcStopETAs(lat, lng, bus.stopSequence, speed || bus.speed || 30);
     }
 
-    const nextStop  = bus.stopSequence.find(s => stopETAs[s] > 0) || bus.stopSequence[bus.stopSequence.length - 1] || '';
-    const etaToNext = stopETAs[nextStop] || 0;
+    // Build confirmed arrivals set from DB stopArrivedAt map — MUST be before
+    // getRemainingStops and nextStop so confirmed stops stay permanently passed.
+    const confirmedArrivals = new Set(
+      bus.stopArrivedAt ? [...bus.stopArrivedAt.keys()] : []
+    );
 
-    // Compute remaining stops using 150m geofence — skips already-passed stops
-    const remainingStops = getRemainingStops(lat, lng, bus.stopSequence, 150);
+    // Confirmed-arrived stops always have ETA = 0 regardless of what Python/haversine says
+    for (const stop of confirmedArrivals) {
+      stopETAs[stop] = 0;
+    }
+
+    // Compute remaining stops — confirmed arrivals are never re-added by GPS jitter
+    const remainingStops = getRemainingStops(lat, lng, bus.stopSequence, 150, confirmedArrivals);
+
+    // nextStop = first stop in remaining that hasn't been confirmed yet
+    // Fall back to last stop in sequence if all have been confirmed
+    const nextStop  = remainingStops[0] || bus.stopSequence[bus.stopSequence.length - 1] || '';
+    const etaToNext = stopETAs[nextStop] || 0;
 
     const updates = {
       gpsLat:         lat,
@@ -161,10 +185,30 @@ router.put('/me/gps', protect, driverOnly,
       speed:          speed ?? bus.speed,
       nextStop,
       etaToNextStop:  etaToNext,
-      remainingStops, // ← stored so all portals read the same computed value
+      remainingStops,
       status:         bus.status === 'Standby' ? 'On Route' : bus.status,
     };
     if (fuel !== undefined) updates.fuel = fuel;
+
+    // ── Trip lifecycle: record tripStartedAt on first push ────────────────────
+    if (!bus.tripStartedAt && bus.status === 'Standby') {
+      updates.tripStartedAt = new Date();
+      updates.tripEndedAt   = null;
+    }
+
+    // ── Per-stop arrival timestamps (geofence 150m) ───────────────────────────
+    // Only record geofence-based arrivals for stops NOT already in confirmedArrivals
+    // (driver-confirmed stops take priority and must never be overwritten)
+    const arrivedNow = bus.stopSequence.filter(
+      s => stopETAs[s] === 0 && !confirmedArrivals.has(s)
+    );
+    const stopArrivedAtUpdates = {};
+    for (const stop of arrivedNow) {
+      stopArrivedAtUpdates[`stopArrivedAt.${stop}`] = new Date().toISOString();
+    }
+    if (Object.keys(stopArrivedAtUpdates).length) {
+      Object.assign(updates, stopArrivedAtUpdates);
+    }
 
     const updated = await Bus.findByIdAndUpdate(
       bus._id, { $set: updates }, { returnDocument: 'after' }
@@ -243,26 +287,177 @@ router.put('/me/gps', protect, driverOnly,
       } catch (_) {}
     });
 
+    // ── Safety Risk Engine ────────────────────────────────────────────────────
+    // Runs synchronously before the socket broadcast so the overspeed event
+    // is emitted in the same response cycle as the GPS update.
+    // Speed limits (km/h): configurable via env, sane defaults for institution buses.
+    const SPEED_WARN_KMH      = parseInt(process.env.SPEED_WARN_KMH      || '60');  // yellow alert
+    const SPEED_CRITICAL_KMH  = parseInt(process.env.SPEED_CRITICAL_KMH  || '80');  // red alert
+    const RISK_SUSPENSION_THR = parseInt(process.env.RISK_SUSPENSION_THR  || '75'); // auto-suspend threshold (0-100)
+    const RISK_OVERSPEED_PTS  = 15;   // risk points per overspeed event
+    const RISK_CRITICAL_PTS   = 30;   // risk points for critical overspeed
+    const RISK_DECAY_PER_PUSH = 0.5;  // gentle decay each clean GPS push
+
+    let riskPayload   = null; // populated when an event fires, sent in socket
+    let suspPayload   = null; // populated on suspension
+
+    if (speed != null && speed > SPEED_WARN_KMH && !updated.driverSuspended) {
+      const RiskEvent = require('../models/RiskEvent');
+      const isCritical   = speed > SPEED_CRITICAL_KMH;
+      const eventPts     = isCritical ? RISK_CRITICAL_PTS : RISK_OVERSPEED_PTS;
+      const newStreak    = (updated.overspeedStreak || 0) + 1;
+      // Prolonged speed: same driver already overspeeding last push (streak ≥ 2)
+      const isProlonged  = newStreak >= 2;
+      const riskType     = isProlonged ? 'prolonged_speed' : 'overspeed';
+
+      // Accumulate risk score — clamp 0-100
+      const rawScore = Math.min(100, (updated.driverRiskScore || 0) + eventPts);
+      const newScore = Math.round(rawScore * 10) / 10;
+
+      const riskEvent = await RiskEvent.create({
+        institutionId:   bus.institutionId,
+        busId:           bus._id,
+        busNumber:       bus.busNumber,
+        driverId:        bus.driverId,
+        driverName:      bus.driverName,
+        type:            riskType,
+        description:     `${isCritical ? '🔴 CRITICAL' : '🟡 WARNING'}: ${bus.busNumber} (${bus.driverName}) at ${speed} km/h — limit ${SPEED_WARN_KMH} km/h${isProlonged ? ' (prolonged)' : ''}`,
+        speedKmh:        speed,
+        limitKmh:        SPEED_WARN_KMH,
+        excessKmh:       Math.round((speed - SPEED_WARN_KMH) * 10) / 10,
+        lat,
+        lng,
+        riskScore:       eventPts,
+        cumulativeScore: newScore,
+      });
+
+      // Persist updated risk score + streak on the bus doc
+      const riskUpdates = {
+        driverRiskScore: newScore,
+        overspeedStreak: newStreak,
+        lastOverspeedAt: new Date(),
+      };
+
+      // ── Auto-suspension ────────────────────────────────────────────────────
+      let suspended = false;
+      if (newScore >= RISK_SUSPENSION_THR) {
+        riskUpdates.driverSuspended       = true;
+        riskUpdates.driverSuspendedAt     = new Date();
+        riskUpdates.driverSuspendedReason = `Auto-suspended: risk score ${newScore}/100 exceeded threshold ${RISK_SUSPENSION_THR}`;
+        riskUpdates.status                = 'Standby'; // pull bus off route
+        suspended = true;
+
+        await RiskEvent.create({
+          institutionId:   bus.institutionId,
+          busId:           bus._id,
+          busNumber:       bus.busNumber,
+          driverId:        bus.driverId,
+          driverName:      bus.driverName,
+          type:            'suspension',
+          description:     `🚫 Auto-suspended: ${bus.driverName} (${bus.busNumber}) — cumulative risk ${newScore}/100`,
+          riskScore:       0,
+          cumulativeScore: newScore,
+        });
+
+        // Notify admin
+        await createNotification({
+          institutionId: bus.institutionId,
+          recipientRole: 'admin_roles',
+          message:       `🚫 Driver ${bus.driverName} on bus ${bus.busNumber} has been AUTO-SUSPENDED (risk score ${newScore}/100). Bus pulled off route.`,
+          type:          'danger',
+          relatedBus:    bus.busNumber,
+          io,
+        });
+
+        suspPayload = {
+          busNumber:   bus.busNumber,
+          driverName:  bus.driverName,
+          riskScore:   newScore,
+          threshold:   RISK_SUSPENSION_THR,
+          suspendedAt: riskUpdates.driverSuspendedAt.toISOString(),
+        };
+      } else {
+        // Just an overspeed warning — notify admin without suspending
+        await createNotification({
+          institutionId: bus.institutionId,
+          recipientRole: 'admin_roles',
+          message:       `${isCritical ? '🔴 CRITICAL SPEED' : '⚠️ Overspeed'}: ${bus.busNumber} (${bus.driverName}) reported ${speed} km/h. Risk score: ${newScore}/100.`,
+          type:          isCritical ? 'danger' : 'warning',
+          relatedBus:    bus.busNumber,
+          io,
+        });
+      }
+
+      await Bus.findByIdAndUpdate(bus._id, { $set: riskUpdates });
+
+      riskPayload = {
+        busNumber:       bus.busNumber,
+        driverName:      bus.driverName,
+        speedKmh:        speed,
+        limitKmh:        SPEED_WARN_KMH,
+        isCritical,
+        isProlonged,
+        riskScore:       newScore,
+        riskEventId:     riskEvent._id,
+        lat,
+        lng,
+        suspended,
+        timestamp:       new Date().toISOString(),
+      };
+    } else if (speed != null && speed <= SPEED_WARN_KMH && updated.overspeedStreak > 0) {
+      // Speed back in range — decay risk score and reset streak
+      const decayed = Math.max(0, (updated.driverRiskScore || 0) - RISK_DECAY_PER_PUSH);
+      await Bus.findByIdAndUpdate(bus._id, {
+        $set: { overspeedStreak: 0, driverRiskScore: Math.round(decayed * 10) / 10 },
+      });
+    } else if (speed != null && speed <= SPEED_WARN_KMH) {
+      // Normal push — gentle decay
+      const decayed = Math.max(0, (updated.driverRiskScore || 0) - RISK_DECAY_PER_PUSH);
+      if (decayed !== updated.driverRiskScore) {
+        await Bus.findByIdAndUpdate(bus._id, {
+          $set: { driverRiskScore: Math.round(decayed * 10) / 10 },
+        });
+      }
+    }
+
     // ── Real-time broadcast via Socket.io ────────────────────────────────────
     // Push bus update to all connected clients in this institution room
     // so they don't need to poll — they receive the update instantly
     if (io && updated.institutionId) {
       io.to(`institution:${updated.institutionId}`).emit('bus:gps_update', {
-        busNumber:     updated.busNumber,
-        gpsLat:        updated.gpsLat,
-        gpsLng:        updated.gpsLng,
-        speed:         updated.speed,
-        fuel:          updated.fuel,
-        status:        updated.status,
-        nextStop:      updated.nextStop,
-        etaToNextStop: updated.etaToNextStop,
-        remainingStops: updated.remainingStops,
+        busNumber:        updated.busNumber,
+        gpsLat:           updated.gpsLat,
+        gpsLng:           updated.gpsLng,
+        speed:            updated.speed,
+        fuel:             updated.fuel,
+        status:           updated.status,
+        nextStop:         updated.nextStop,
+        etaToNextStop:    updated.etaToNextStop,
+        remainingStops:   updated.remainingStops,
         stopETAs,
-        gpsUpdatedAt:  updated.gpsUpdatedAt,
+        gpsUpdatedAt:     updated.gpsUpdatedAt,
+        driverRiskScore:  updated.driverRiskScore,
+        driverSuspended:  updated.driverSuspended,
       });
+
+      // Emit buzzer event to driver's personal room + institution room
+      if (riskPayload) {
+        io.to(`user:${bus.driverId}`).emit('bus:overspeed_buzzer', riskPayload);
+        io.to(`institution:${updated.institutionId}`).emit('bus:overspeed', riskPayload);
+      }
+
+      // Broadcast suspension event
+      if (suspPayload) {
+        io.to(`institution:${updated.institutionId}`).emit('bus:driver_suspended', suspPayload);
+      }
     }
 
-    res.json({ bus: updated, stopETAs });
+    res.json({
+      bus:             updated,
+      stopETAs,
+      riskEvent:       riskPayload,
+      suspended:       !!suspPayload,
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -288,7 +483,7 @@ router.put('/me/status', protect, driverOnly, async (req, res) => {
     if (delayMins) {
       const message = `⚠ ${bus.busNumber} is running +${delayMins} min late. New ETA adjusted.`;
       await createNotification({
-        institutionId: bus.institutionId, recipientRole: 'admin',
+        institutionId: bus.institutionId, recipientRole: 'admin_roles',
         message, type: 'warning', relatedBus: bus.busNumber, createdBy: req.user._id,
         io,
       });
@@ -321,6 +516,115 @@ router.put('/me/status', protect, driverOnly, async (req, res) => {
     }
 
     res.json(updated);
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ── PUT /api/buses/me/arrive ──────────────────────────────────────────────────
+// Driver explicitly marks a stop as reached.
+// Body: { stopName: string }
+router.put('/me/arrive', protect, driverOnly, async (req, res) => {
+  try {
+    const bus = await Bus.findOne({ driverId: req.user._id });
+    if (!bus) return res.status(404).json({ message: 'No bus assigned.' });
+
+    const { stopName } = req.body;
+    if (!stopName) return res.status(400).json({ message: 'stopName is required.' });
+    if (!bus.stopSequence.includes(stopName))
+      return res.status(400).json({ message: `Stop "${stopName}" is not on this bus's route.` });
+
+    const now = new Date().toISOString();
+    const updated = await Bus.findByIdAndUpdate(
+      bus._id,
+      {
+        $set: {
+          nextStop: bus.stopSequence[bus.stopSequence.indexOf(stopName) + 1] || '',
+          [`stopArrivedAt.${stopName}`]: now,
+        },
+      },
+      { returnDocument: 'after' }
+    );
+
+    const io = req.app.get('io');
+
+    // Notify waiting students at this stop
+    const waitingStudents = await Student.find({
+      institutionId:    bus.institutionId,
+      assignedBus:      bus.busNumber,
+      pickupPoint:      stopName,
+      attendanceStatus: 'Waiting',
+    });
+
+    const userDocs = await User.find({
+      email: { $in: waitingStudents.map(s => s.email) },
+    }).select('_id email');
+    const emailToUserId = {};
+    userDocs.forEach(u => { emailToUserId[u.email] = u._id; });
+
+    await Promise.all(waitingStudents.map(student => {
+      if (student.notifPrefs?.busArrival === false) return Promise.resolve();
+      const userId = emailToUserId[student.email];
+      if (!userId) return Promise.resolve();
+      return createNotification({
+        institutionId:  bus.institutionId,
+        recipientId:    userId,
+        message:        `🚌 ${bus.busNumber} has arrived at ${stopName}. Please board now!`,
+        type:           'success',
+        relatedBus:     bus.busNumber,
+        relatedStudent: student.studentId,
+        io,
+      });
+    }));
+
+    if (io && bus.institutionId) {
+      io.to(`institution:${bus.institutionId}`).emit('bus:stop_arrived', {
+        busNumber: bus.busNumber,
+        stopName,
+        arrivedAt: now,
+        nextStop:  updated.nextStop,
+      });
+    }
+
+    res.json({ message: `Arrived at ${stopName} recorded.`, bus: updated });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ── PUT /api/buses/me/trip/end ────────────────────────────────────────────────
+// Driver marks the trip complete (bus reached campus).
+router.put('/me/trip/end', protect, driverOnly, async (req, res) => {
+  try {
+    const bus = await Bus.findOne({ driverId: req.user._id });
+    if (!bus) return res.status(404).json({ message: 'No bus assigned.' });
+
+    const now = new Date();
+    const updated = await Bus.findByIdAndUpdate(
+      bus._id,
+      {
+        $set: {
+          status:         'Standby',
+          speed:          0,
+          tripEndedAt:    now,
+          nextStop:       '',
+          etaToNextStop:  0,
+          remainingStops: [],
+          stopArrivedAt:  {},   // clear per-stop arrivals so next trip starts fresh
+        },
+      },
+      { returnDocument: 'after' }
+    );
+
+    const io = req.app.get('io');
+    if (io && bus.institutionId) {
+      io.to(`institution:${bus.institutionId}`).emit('bus:trip_ended', {
+        busNumber:   bus.busNumber,
+        tripEndedAt: now.toISOString(),
+      });
+    }
+
+    res.json({ message: 'Trip ended. Bus set to Standby.', bus: updated });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -558,6 +862,200 @@ router.post('/:busNumber/optimize', protect, adminOnly, tenantScope, async (req,
       totalKm,
       savedAt:     new Date(),
     });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ── PUT /api/buses/:busNumber/reinstate ──────────────────────────────────────
+// Admin reinstates a suspended driver — clears suspension flag and resets risk score.
+// Body: { note?: string }
+router.put('/:busNumber/reinstate', protect, adminOnly, tenantScope, async (req, res) => {
+  try {
+    const bus = await Bus.findOne({
+      busNumber: req.params.busNumber.toUpperCase(),
+      ...req.institutionFilter,
+    });
+    if (!bus) return res.status(404).json({ message: 'Bus not found.' });
+    if (!bus.driverSuspended)
+      return res.status(400).json({ message: 'Driver is not currently suspended.' });
+
+    const note = req.body.note || 'Reinstated by admin.';
+
+    const updated = await Bus.findByIdAndUpdate(
+      bus._id,
+      {
+        $set: {
+          driverSuspended:        false,
+          driverSuspendedAt:      null,
+          driverSuspendedReason:  '',
+          driverRiskScore:        0,     // full reset on manual reinstatement
+          overspeedStreak:        0,
+          lastOverspeedAt:        null,
+          status:                 'Standby',
+        },
+      },
+      { returnDocument: 'after' }
+    );
+
+    const RiskEvent = require('../models/RiskEvent');
+    await RiskEvent.create({
+      institutionId:  bus.institutionId,
+      busId:          bus._id,
+      busNumber:      bus.busNumber,
+      driverId:       bus.driverId,
+      driverName:     bus.driverName,
+      type:           'reinstatement',
+      description:    `✅ ${bus.driverName} reinstated on bus ${bus.busNumber} by admin. Score reset to 0.`,
+      riskScore:      0,
+      cumulativeScore: 0,
+      actionBy:       req.user._id,
+      actionNote:     note,
+    });
+
+    const io = req.app.get('io');
+    if (io && bus.institutionId) {
+      io.to(`institution:${bus.institutionId}`).emit('bus:driver_reinstated', {
+        busNumber:  bus.busNumber,
+        driverName: bus.driverName,
+        reinstatedBy: req.user.name,
+        note,
+      });
+      // Tell the driver their account is active again
+      if (bus.driverId) {
+        io.to(`user:${bus.driverId}`).emit('bus:driver_reinstated', {
+          busNumber: bus.busNumber,
+          note,
+        });
+      }
+    }
+
+    const { createNotification } = require('./notifications');
+    await createNotification({
+      institutionId: bus.institutionId,
+      recipientRole: 'admin_roles',
+      message:       `✅ Driver ${bus.driverName} (${bus.busNumber}) has been reinstated. Risk score reset to 0.`,
+      type:          'success',
+      relatedBus:    bus.busNumber,
+      io,
+    });
+
+    res.json({ message: `${bus.driverName} reinstated. Risk score reset.`, bus: updated });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ── GET /api/buses/risk/events ────────────────────────────────────────────────
+// Admin: paginated risk event log for all buses in the institution.
+// Query: ?busNumber=&type=overspeed&days=7&limit=50&skip=0&unacknowledged=true
+router.get('/risk/events', protect, adminOnly, tenantScope, async (req, res) => {
+  try {
+    const RiskEvent = require('../models/RiskEvent');
+    const {
+      busNumber,
+      type,
+      days    = 7,
+      limit:  lim  = 50,
+      skip:   sk   = 0,
+      unacknowledged,
+    } = req.query;
+
+    const since = new Date(Date.now() - parseInt(days) * 24 * 60 * 60 * 1000);
+    const filter = {
+      institutionId: req.user.institutionId,
+      createdAt: { $gte: since },
+    };
+    if (busNumber) filter.busNumber    = busNumber.toUpperCase();
+    if (type)      filter.type         = type;
+    if (unacknowledged === 'true') filter.acknowledged = false;
+
+    const limit = Math.min(parseInt(lim) || 50, 200);
+    const skip  = parseInt(sk) || 0;
+
+    const [events, total, unackCount] = await Promise.all([
+      RiskEvent.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+      RiskEvent.countDocuments(filter),
+      RiskEvent.countDocuments({ ...filter, acknowledged: false }),
+    ]);
+
+    // Per-driver risk summary (current scores from Bus collection)
+    const suspendedBuses = await Bus.find({
+      institutionId:   req.user.institutionId,
+      driverSuspended: true,
+    }).select('busNumber driverName driverRiskScore driverSuspendedAt driverSuspendedReason');
+
+    res.json({ events, total, unackCount, skip, limit, suspendedBuses });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ── GET /api/buses/risk/summary ───────────────────────────────────────────────
+// Admin: per-bus risk score summary — used by the dashboard fleet health widget.
+router.get('/risk/summary', protect, adminOnly, tenantScope, async (req, res) => {
+  try {
+    const buses = await Bus.find({ institutionId: req.user.institutionId })
+      .select('busNumber driverName driverRiskScore driverSuspended overspeedStreak status');
+
+    const summary = buses.map(b => ({
+      busNumber:      b.busNumber,
+      driverName:     b.driverName || 'Unassigned',
+      riskScore:      b.driverRiskScore || 0,
+      suspended:      b.driverSuspended || false,
+      streak:         b.overspeedStreak || 0,
+      status:         b.status,
+      riskLevel:      b.driverRiskScore >= 75 ? 'critical'
+                    : b.driverRiskScore >= 50 ? 'high'
+                    : b.driverRiskScore >= 25 ? 'medium'
+                    : 'low',
+    }));
+
+    res.json({ summary });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ── PUT /api/buses/risk/events/:id/acknowledge ────────────────────────────────
+// Admin marks a risk event as reviewed so it leaves the "unread" queue.
+router.put('/risk/events/:id/acknowledge', protect, adminOnly, async (req, res) => {
+  try {
+    const RiskEvent = require('../models/RiskEvent');
+    const event = await RiskEvent.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: {
+          acknowledged:   true,
+          acknowledgedAt: new Date(),
+          acknowledgedBy: req.user._id,
+        },
+      },
+      { returnDocument: 'after' }
+    );
+    if (!event) return res.status(404).json({ message: 'Risk event not found.' });
+    res.json({ event });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+// ── PUT /api/buses/risk/events/acknowledge-all ────────────────────────────────
+// Bulk-acknowledge all unread risk events for the institution.
+router.put('/risk/events/acknowledge-all', protect, adminOnly, async (req, res) => {
+  try {
+    const RiskEvent = require('../models/RiskEvent');
+    const result = await RiskEvent.updateMany(
+      { institutionId: req.user.institutionId, acknowledged: false },
+      {
+        $set: {
+          acknowledged:   true,
+          acknowledgedAt: new Date(),
+          acknowledgedBy: req.user._id,
+        },
+      }
+    );
+    res.json({ message: `${result.modifiedCount} events acknowledged.` });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

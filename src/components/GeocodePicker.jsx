@@ -18,6 +18,7 @@ import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { Search, MapPin, CheckCircle, Loader } from 'lucide-react';
 import 'leaflet/dist/leaflet.css';
+import { API_URL as API } from '../utils/config';
 
 // Fix Leaflet default icon
 delete L.Icon.Default.prototype._getIconUrl;
@@ -26,8 +27,6 @@ L.Icon.Default.mergeOptions({
   iconUrl:       'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
   shadowUrl:     'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 });
-
-const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 
 // Inner component — handles drag-to-correct on the map
 const DraggableMarker = ({ position, onMove }) => {

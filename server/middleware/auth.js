@@ -1,5 +1,6 @@
-const jwt  = require('jsonwebtoken');
-const User = require('../models/User');
+const jwt         = require('jsonwebtoken');
+const User        = require('../models/User');
+const Institution = require('../models/Institution');
 
 // ── Verify JWT and attach full user document to req.user ──────────────────────
 const protect = async (req, res, next) => {
@@ -17,10 +18,30 @@ const protect = async (req, res, next) => {
       return res.status(401).json({ message: 'Not authorised.' });
     }
 
+    // ── Institution suspension check ───────────────────────────────────────────
+    // super_admin has no institutionId so they are never blocked here.
+    // For everyone else: if their institution is suspended or inactive, deny access.
+    // Skip for /api/auth/* paths so the login endpoint still works (the frontend
+    // will clear the session when it receives a non-200 on any other route).
+    if (
+      user.institutionId &&
+      user.role !== 'super_admin' &&
+      !req.originalUrl.startsWith('/api/auth/')
+    ) {
+      const inst = await Institution.findById(user.institutionId).select('status name');
+      if (inst && inst.status !== 'active') {
+        return res.status(403).json({
+          message:            `Access suspended. "${inst.name}" is currently ${inst.status}. Contact your super administrator.`,
+          institutionStatus:  inst.status,
+          institutionName:    inst.name,
+        });
+      }
+    }
+
     // ── Block all non-password-change routes if mustChangePassword is set ──────
     // Allowed: GET /api/auth/me, PUT /api/auth/update_profile, POST /api/auth/change_password
     if (user.mustChangePassword) {
-      const path   = req.path;   // e.g. '/me', '/change_password'
+      const path   = req.path;
       const method = req.method;
       const isAllowed =
         (method === 'GET'  && path === '/me') ||

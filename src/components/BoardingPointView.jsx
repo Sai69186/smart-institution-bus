@@ -3,7 +3,7 @@ import { AppContext } from '../context/AppContext';
 import { MapPin, Plus, Trash2, RefreshCw, CheckCircle } from 'lucide-react';
 import GeocodePicker from './GeocodePicker';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { API_URL as API } from '../utils/config';
 
 const BoardingPointView = () => {
   const { currentUser, triggerToast, fetchBoardingStops } = useContext(AppContext);

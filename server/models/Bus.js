@@ -50,6 +50,26 @@ const BusSchema = new mongoose.Schema({
   // Route optimization metadata
   lastOptimizedAt:      { type: Date,   default: null },
   totalRouteDistanceKm: { type: Number, default: null }, // km, recomputed by optimizer
+
+  // Trip lifecycle — set by GPS route on first push of the day; cleared on trip end
+  tripStartedAt:  { type: Date, default: null },  // first GPS push that moved bus to 'On Route'
+  tripEndedAt:    { type: Date, default: null },  // set when driver marks trip complete
+
+  // Per-stop arrival timestamps (keyed by stop name, value = ISO Date string)
+  // Updated automatically when bus GPS enters the 150m geofence of a stop.
+  stopArrivedAt:  { type: Map, of: String, default: {} },
+
+  // ── Driver safety / risk tracking ────────────────────────────────────────
+  // Rolling risk score 0–100. Decays over time; auto-suspension at threshold.
+  driverRiskScore:      { type: Number, default: 0, min: 0, max: 100 },
+  // Set to true when driver is automatically suspended for exceeding risk threshold
+  driverSuspended:      { type: Boolean, default: false },
+  driverSuspendedAt:    { type: Date,    default: null },
+  driverSuspendedReason:{ type: String,  default: '' },
+  // Consecutive overspeed GPS pushes (resets on compliance)
+  overspeedStreak:      { type: Number,  default: 0 },
+  // Timestamp of last overspeed event (used for prolonged_speed detection)
+  lastOverspeedAt:      { type: Date,    default: null },
 }, { timestamps: true });
 
 // busNumber unique per institution (not globally)

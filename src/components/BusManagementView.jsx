@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import SkeletonCardList from './SkeletonLoader';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { API_URL as API } from '../utils/config';
 
 const ROUTE_OPTIONS = [
   {

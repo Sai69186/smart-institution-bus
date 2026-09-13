@@ -5,7 +5,17 @@ const { protect, adminOnly, tenantScope } = require('../middleware/auth');
 const router = express.Router();
 
 // ── Helper: create a notification record + push via Socket.io ─────────────────
-// Pass `io` (from req.app.get('io')) to broadcast the notification in real-time.
+//
+// Routing rules:
+//   recipientId set       → personal room only  (user:{id})
+//   recipientRole=student → role room            (role:student:{institutionId})
+//   recipientRole=driver  → role room            (role:driver:{institutionId})
+//   recipientRole=admin / institution_admin / admin_roles
+//                         → admin room           (role:admin:{institutionId})
+//   recipientRole=all     → full institution room (institution:{institutionId})
+//
+// This means students NEVER receive admin/driver broadcasts, and drivers NEVER
+// receive student-targeted broadcasts, unless they are the explicit recipientId.
 const createNotification = async ({
   institutionId  = null,
   recipientId    = null,
@@ -15,24 +25,42 @@ const createNotification = async ({
   relatedBus     = '',
   relatedStudent = '',
   createdBy      = null,
-  io             = null,   // Socket.io server instance (optional)
+  io             = null,
 }) => {
   const notif = await Notification.create({
     institutionId, recipientId, recipientRole, message, type,
     relatedBus, relatedStudent, createdBy,
   });
 
-  // Push real-time to institution room if io is available
   if (io && institutionId) {
-    io.to(`institution:${institutionId}`).emit('notification:new', {
-      _id:           notif._id,
-      message:       notif.message,
-      type:          notif.type,
-      relatedBus:    notif.relatedBus,
+    const payload = {
+      _id:            notif._id,
+      message:        notif.message,
+      type:           notif.type,
+      relatedBus:     notif.relatedBus,
       relatedStudent: notif.relatedStudent,
-      createdAt:     notif.createdAt,
-      isRead:        false,
-    });
+      createdAt:      notif.createdAt,
+      isRead:         false,
+    };
+
+    const instId = institutionId.toString();
+
+    if (recipientId) {
+      // Personal — exact user only
+      io.to(`user:${recipientId}`).emit('notification:new', payload);
+    } else if (recipientRole === 'student') {
+      // All students of this institution
+      io.to(`role:student:${instId}`).emit('notification:new', payload);
+    } else if (recipientRole === 'driver') {
+      // All drivers of this institution
+      io.to(`role:driver:${instId}`).emit('notification:new', payload);
+    } else if (['admin', 'institution_admin', 'admin_roles'].includes(recipientRole)) {
+      // Admin-level audience — both admin and institution_admin rooms
+      io.to(`role:admin:${instId}`).emit('notification:new', payload);
+    } else {
+      // 'all' — institution-wide announcement (system / academic calendar)
+      io.to(`institution:${instId}`).emit('notification:new', payload);
+    }
   }
 
   return notif;
@@ -41,33 +69,73 @@ const createNotification = async ({
 module.exports.createNotification = createNotification;
 
 // ── GET /api/notifications/me ─────────────────────────────────────────────────
+// Role-scoped fetch:
+//   student          → personal + recipientRole='student'
+//   driver           → personal + recipientRole='driver'
+//   admin / inst_admin / super_admin → personal + all operational roles + 'all'
 router.get('/me', protect, async (req, res) => {
   try {
     const limit  = Math.min(parseInt(req.query.limit) || 20, 50);
     const skip   = parseInt(req.query.skip) || 0;
     const unread = req.query.unread === 'true';
 
-    // Scope to institution when set
+    if (!req.user.institutionId && req.user.role !== 'super_admin') {
+      return res.json({ notifications: [], total: 0, unreadCount: 0 });
+    }
+
+    // Institution scope — every user is locked to their own institution's data
     const instFilter = req.user.institutionId
-      ? { $or: [{ institutionId: req.user.institutionId }, { institutionId: null }] }
+      ? { institutionId: req.user.institutionId }
       : {};
 
+    // Build role-based recipient filter depending on who is asking
+    let roleFilter;
+    const role = req.user.role;
+
+    if (role === 'student') {
+      // Students see: their personal alerts + alerts sent to all students
+      roleFilter = {
+        $or: [
+          { recipientId: req.user._id },
+          { recipientRole: 'student' },
+        ],
+      };
+    } else if (role === 'driver') {
+      // Drivers see: their personal alerts + alerts sent to all drivers
+      roleFilter = {
+        $or: [
+          { recipientId: req.user._id },
+          { recipientRole: 'driver' },
+        ],
+      };
+    } else {
+      // Admin / institution_admin / super_admin see everything:
+      // personal + admin-targeted + driver operational + student alerts +
+      // institution-wide + admin_roles
+      roleFilter = {
+        $or: [
+          { recipientId: req.user._id },
+          { recipientRole: 'admin' },
+          { recipientRole: 'institution_admin' },
+          { recipientRole: 'admin_roles' },
+          { recipientRole: 'driver' },
+          { recipientRole: 'student' },
+          { recipientRole: 'all' },
+        ],
+      };
+    }
+
     const filter = {
-      $or: [
-        { recipientId: req.user._id },
-        { recipientRole: req.user.role },
-        { recipientRole: 'all' },
-      ],
-      ...(unread ? { isRead: false } : {}),
       ...instFilter,
+      ...roleFilter,
+      ...(unread ? { isRead: false } : {}),
     };
 
-    const [notifications, total] = await Promise.all([
+    const [notifications, total, unreadCount] = await Promise.all([
       Notification.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
       Notification.countDocuments(filter),
+      Notification.countDocuments({ ...filter, isRead: false }),
     ]);
-
-    const unreadCount = await Notification.countDocuments({ ...filter, isRead: false });
 
     res.json({ notifications, total, unreadCount });
   } catch (err) {
@@ -94,19 +162,26 @@ router.put('/:id/read', protect, async (req, res) => {
 router.put('/read_all', protect, async (req, res) => {
   try {
     const instFilter = req.user.institutionId
-      ? { $or: [{ institutionId: req.user.institutionId }, { institutionId: null }] }
+      ? { institutionId: req.user.institutionId }
       : {};
 
-    await Notification.updateMany(
-      {
+    const role = req.user.role;
+    let roleFilter;
+    if (role === 'student') {
+      roleFilter = { $or: [{ recipientId: req.user._id }, { recipientRole: 'student' }] };
+    } else if (role === 'driver') {
+      roleFilter = { $or: [{ recipientId: req.user._id }, { recipientRole: 'driver' }] };
+    } else {
+      roleFilter = {
         $or: [
           { recipientId: req.user._id },
-          { recipientRole: req.user.role },
-          { recipientRole: 'all' },
+          { recipientRole: { $in: ['admin', 'institution_admin', 'admin_roles', 'driver', 'student', 'all'] } },
         ],
-        isRead: false,
-        ...instFilter,
-      },
+      };
+    }
+
+    await Notification.updateMany(
+      { ...instFilter, ...roleFilter, isRead: false },
       { $set: { isRead: true } }
     );
     res.json({ message: 'All notifications marked as read.' });
@@ -126,12 +201,14 @@ router.delete('/:id', protect, async (req, res) => {
 });
 
 // ── POST /api/notifications/broadcast ────────────────────────────────────────
+// institution_admin can broadcast to: student, driver, all
+// admin can broadcast to: student, driver, all
 router.post('/broadcast', protect, adminOnly, tenantScope, async (req, res) => {
   try {
     const { message, type = 'info', recipientRole = 'all', relatedBus = '', relatedStudent = '' } = req.body;
     if (!message) return res.status(400).json({ message: 'message is required.' });
 
-    const valid = ['admin', 'institution_admin', 'student', 'driver', 'all'];
+    const valid = ['admin_roles', 'student', 'driver', 'all'];
     if (!valid.includes(recipientRole))
       return res.status(400).json({ message: `recipientRole must be one of: ${valid.join(', ')}` });
 

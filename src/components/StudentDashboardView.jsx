@@ -57,6 +57,13 @@ const StudentDashboardView = ({ setCurrentView }) => {
 
   const weatherOffset = weatherDelayMins(weather);
 
+  // ── 1-second live clock so ETA countdown ticks every second ──────────────
+  const [, forceRender] = React.useReducer(x => x + 1, 0);
+  React.useEffect(() => {
+    const id = setInterval(forceRender, 1000);
+    return () => clearInterval(id);
+  }, []);
+
   // Match student pickup point to a stop in the bus's sequence.
   // Try exact match first, then case-insensitive partial match as fallback.
   const studentStop = myStudent?.pickupPoint || myStudent?.boardingStop || '';
@@ -177,9 +184,21 @@ const StudentDashboardView = ({ setCurrentView }) => {
               </div>
             </div>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <span className={`badge ${myBus?.gpsLat ? 'badge-active' : 'badge-warning'}`} style={{ fontSize: '0.62rem' }}>
-                {myBus?.gpsLat ? <><Wifi size={9} /> GPS Live</> : '⏳ GPS Offline'}
-              </span>
+              {(() => {
+                // Staleness badge — show how many minutes ago GPS was last received
+                if (!myBus?.gpsUpdatedAt) return null;
+                const staleMins = Math.floor((Date.now() - new Date(myBus.gpsUpdatedAt).getTime()) / 60000);
+                if (staleMins < 1) return (
+                  <span className="badge badge-active" style={{ fontSize: '0.62rem' }}>
+                    <Wifi size={9} /> GPS Live
+                  </span>
+                );
+                return (
+                  <span className={`badge ${staleMins >= 5 ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: '0.62rem' }}>
+                    📡 {staleMins >= 5 ? `GPS Stale (${staleMins}m ago)` : `${staleMins}m ago`}
+                  </span>
+                );
+              })()}
               <button className="btn btn-secondary" style={{ padding: '5px 12px', fontSize: '0.72rem' }}
                 onClick={() => setCurrentView('student-live-tracking')}>
                 Full Map <ArrowRight size={12} />

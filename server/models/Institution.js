@@ -15,6 +15,16 @@ const InstitutionSchema = new mongoose.Schema({
   campusLat:    { type: Number, default: null },
   campusLng:    { type: Number, default: null },
   campusName:   { type: String, default: 'Main Campus' },
+  // Academic calendar — controlled exclusively by institution_admin
+  // Affects AI boarding predictions (demand pattern changes per period)
+  academicPeriod: {
+    type:    String,
+    enum:    ['Regular Semester', 'Exam Week', 'Holidays'],
+    default: 'Regular Semester',
+  },
+  // When the academic period was last updated and by whom
+  academicPeriodUpdatedAt: { type: Date,   default: null },
+  academicPeriodUpdatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
 }, { timestamps: true });
 
 module.exports = mongoose.model('Institution', InstitutionSchema);

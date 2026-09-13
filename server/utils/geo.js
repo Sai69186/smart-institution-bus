@@ -237,13 +237,34 @@ const routeTotalKm = (stopSequence) => {
  * @param {number}   radiusM    — geofence radius in meters (default 150)
  * @returns {string[]}          — stop names not yet passed
  */
-const getRemainingStops = (busLat, busLng, stops, radiusM = 150) => {
+/**
+ * getRemainingStops — returns stops not yet reached by the bus.
+ *
+ * A stop is considered "passed" if:
+ *   a) The bus is within `radiusM` metres of it (geofence), OR
+ *   b) It is in the `confirmedArrivals` set (driver explicitly confirmed or
+ *      stopArrivedAt timestamp was recorded). This prevents GPS jitter from
+ *      re-adding a stop that has already been marked as reached.
+ *
+ * @param {number}   busLat           — current bus latitude
+ * @param {number}   busLng           — current bus longitude
+ * @param {string[]} stops            — ordered stop names
+ * @param {number}   radiusM          — geofence radius in metres (default 150)
+ * @param {Set}      confirmedArrivals — stop names already confirmed as reached
+ * @returns {string[]}                — stop names not yet passed
+ */
+const getRemainingStops = (busLat, busLng, stops, radiusM = 150, confirmedArrivals = new Set()) => {
   if (!busLat || !busLng || !stops?.length) return stops || [];
 
   const busPos = { lat: busLat, lng: busLng };
   let lastPassedIdx = -1;
 
   for (let i = 0; i < stops.length - 1; i++) { // never mark the destination as "passed"
+    // A confirmed arrival always counts as passed — even if GPS still shows us nearby
+    if (confirmedArrivals.has(stops[i])) {
+      lastPassedIdx = i;
+      continue;
+    }
     const coord = STOP_COORDS[stops[i]];
     if (!coord) continue;
     const distM = haversineKm(busPos, coord) * 1000;
@@ -252,7 +273,7 @@ const getRemainingStops = (busLat, busLng, stops, radiusM = 150) => {
     }
   }
 
-  // Return everything after the last passed stop
+  // Return everything after the last passed stop (confirmed or geofenced)
   return stops.slice(lastPassedIdx + 1);
 };
 

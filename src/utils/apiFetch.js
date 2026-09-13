@@ -10,7 +10,7 @@
  *                                           user: currentUser, setCurrentUser });
  */
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { API_URL as API } from './config';
 
 // Decode a JWT payload without verifying the signature (client-side only)
 function decodeToken(token) {
@@ -104,9 +104,27 @@ export async function apiFetch(path, options = {}) {
       setCurrentUser(null);
       try { localStorage.removeItem('transitUser'); } catch { /* ignore */ }
     }
-    // Small delay so any in-flight state updates settle before reload
     setTimeout(() => { window.location.href = '/'; }, 100);
     throw new Error('Session expired. Please log in again.');
+  }
+
+  // Institution suspended/inactive — clear session and show a clear message
+  if (response.status === 403) {
+    try {
+      const body = await response.clone().json();
+      if (body?.institutionStatus && setCurrentUser) {
+        setCurrentUser(null);
+        try { localStorage.removeItem('transitUser'); } catch { /* ignore */ }
+        // Show message via a brief alert before reload so the user understands why
+        setTimeout(() => {
+          alert(`Access denied: ${body.message}`);
+          window.location.href = '/';
+        }, 100);
+        throw new Error(body.message);
+      }
+    } catch (parseErr) {
+      if (parseErr.message && parseErr.message !== '[object Object]') throw parseErr;
+    }
   }
 
   return response;

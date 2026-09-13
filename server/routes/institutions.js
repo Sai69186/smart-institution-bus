@@ -90,7 +90,7 @@ router.post('/', protect, superAdminOnly, async (req, res) => {
 router.get('/public', async (req, res) => {
   try {
     const institutions = await Institution.find({ status: 'active' })
-      .select('_id name city')
+      .select('_id name city state contactEmail')
       .sort({ name: 1 });
     res.json(institutions);
   } catch (err) {
@@ -260,3 +260,61 @@ router.post('/:id/admins', protect, superAdminOnly, async (req, res) => {
 });
 
 module.exports = router;
+
+// ── PUT /api/institutions/me/academic-period ──────────────────────────────────
+// Institution admin sets the academic calendar period for their institution.
+// Only institution_admin (and super_admin) can change this.
+// All other roles (admin, driver, student) can only read it.
+router.put('/me/academic-period', protect, async (req, res) => {
+  try {
+    const allowed = ['institution_admin', 'super_admin'];
+    if (!allowed.includes(req.user.role)) {
+      return res.status(403).json({
+        message: 'Only the institution administrator can change the academic calendar.',
+      });
+    }
+
+    const { academicPeriod } = req.body;
+    const valid = ['Regular Semester', 'Exam Week', 'Holidays'];
+    if (!valid.includes(academicPeriod)) {
+      return res.status(400).json({ message: `academicPeriod must be one of: ${valid.join(', ')}` });
+    }
+
+    const institutionId = req.user.institutionId;
+    if (!institutionId) {
+      return res.status(400).json({ message: 'No institution linked to your account.' });
+    }
+
+    const updated = await Institution.findByIdAndUpdate(
+      institutionId,
+      {
+        $set: {
+          academicPeriod,
+          academicPeriodUpdatedAt: new Date(),
+          academicPeriodUpdatedBy: req.user._id,
+        },
+      },
+      { returnDocument: 'after' }
+    );
+    if (!updated) return res.status(404).json({ message: 'Institution not found.' });
+
+    // Broadcast to all users in this institution so every open session updates immediately
+    const io = req.app.get('io');
+    if (io) {
+      io.to(`institution:${institutionId}`).emit('institution:academic_period_updated', {
+        institutionId: institutionId.toString(),
+        academicPeriod,
+        updatedBy: req.user.name,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    res.json({
+      message:        `Academic period updated to "${academicPeriod}".`,
+      academicPeriod,
+      institution:    updated,
+    });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});

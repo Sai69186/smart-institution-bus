@@ -42,15 +42,18 @@ const resolveGPS = async (req) => {
 };
 
 // ── POST /api/ai/predict/boarding ─────────────────────────────────────────────
-// Merges live bus GPS automatically before calling Python
+// Merges live bus GPS automatically before calling Python.
+// Also injects server-side hour_of_day so the caller doesn't need to pass it.
 router.post('/predict/boarding', protect, async (req, res) => {
   try {
     const liveGPS = await resolveGPS(req);
+    const now = new Date();
 
-    // Merge: request body overrides auto-resolved GPS if caller provides explicit coords
+    // Merge order: live GPS < server time < caller body (caller always wins)
     const body = {
-      ...liveGPS,          // bus_lat, bus_lng, speed_kmh, occupancy from live bus
-      ...req.body,         // caller can override any field
+      hour_of_day: now.getHours(),           // server-side hour; caller can override
+      ...liveGPS,                            // bus_lat, bus_lng, speed_kmh, occupancy
+      ...req.body,                           // caller overrides everything
     };
 
     const { status, data } = await callPython('/predict/boarding', body);
@@ -61,15 +64,23 @@ router.post('/predict/boarding', protect, async (req, res) => {
 });
 
 // ── POST /api/ai/predict/all-stops ────────────────────────────────────────────
-// Predict boarding time for ALL remaining stops on a bus's route in one call
-// Returns array of { stop, predicted_mins, eta_time, distance_km }
+// Predict boarding time for ALL remaining stops on a bus's route in one call.
+// Uses the Python /predict/batch endpoint so all stops are handled in a single
+// HTTP round-trip instead of N sequential calls.
+// Returns { busNumber, model, gps_used, predictions: [{ stop, predicted_mins,
+//           eta_time, ci_low_mins, ci_high_mins, distance_km, gps_used }] }
 router.post('/predict/all-stops', protect, async (req, res) => {
   try {
     const liveGPS = await resolveGPS(req);
-    const { model = 'XGBoost', busNumber, weather = 'Sunny',
-            academic_period = 'Regular Semester' } = req.body;
+    const {
+      model = 'XGBoost',
+      busNumber,
+      weather = 'Sunny',
+      academic_period = 'Regular Semester',
+      historical_adjustments = {},   // { stopName: adjustmentMins }
+    } = req.body;
 
-    // Get the bus's remaining stop sequence
+    // Resolve the bus document (driver gets their own bus automatically)
     const busDoc = busNumber
       ? await Bus.findOne({ busNumber: busNumber.toUpperCase() })
       : req.user.role === 'driver'
@@ -78,33 +89,76 @@ router.post('/predict/all-stops', protect, async (req, res) => {
 
     if (!busDoc) return res.status(404).json({ error: 'Bus not found.' });
 
-    const dayName = new Date().toLocaleDateString('en-US', { weekday: 'long' });
-    const results = [];
+    const now     = new Date();
+    const dayName = now.toLocaleDateString('en-US', { weekday: 'long' });
+    const hourOfDay = now.getHours();
 
-    for (const stop of busDoc.stopSequence) {
-      try {
-        const { data } = await callPython('/predict/boarding', {
-          ...liveGPS,
-          ...req.body,
-          stop,
-          model,
-          weather,
-          academic_period,
-          day_of_week: dayName,
-        });
-        results.push({
-          stop,
-          predicted_mins: data.predicted_mins,
-          eta_time:       data.eta_time,
-          distance_km:    data.distance_km,
-          gps_used:       data.gps_used,
-        });
-      } catch (_) {
-        results.push({ stop, predicted_mins: null, eta_time: '--:--', error: true });
-      }
+    // Build the batch request body — common fields shared across all stops
+    const common = {
+      ...liveGPS,                           // bus_lat, bus_lng, speed_kmh, occupancy
+      weather,
+      academic_period,
+      day_of_week: dayName,
+      hour_of_day: hourOfDay,
+    };
+
+    // Per-stop fields (stop name + its historical bias correction)
+    const stopItems = busDoc.stopSequence.map(stop => ({
+      stop,
+      historical_adj: historical_adjustments[stop] || 0,
+    }));
+
+    // Single call to Python batch endpoint
+    const { status, data } = await callPython('/predict/batch', {
+      model,
+      common,
+      stops: stopItems,
+    });
+
+    if (status !== 200 || data.error) {
+      // Graceful degradation: fall back to parallel individual calls
+      const fallbackResults = await Promise.allSettled(
+        busDoc.stopSequence.map(stop =>
+          callPython('/predict/boarding', {
+            ...common,
+            stop,
+            model,
+            historical_adj: historical_adjustments[stop] || 0,
+          })
+        )
+      );
+
+      const predictions = busDoc.stopSequence.map((stop, i) => {
+        const result = fallbackResults[i];
+        if (result.status === 'fulfilled' && !result.value.data.error) {
+          const d = result.value.data;
+          return {
+            stop,
+            predicted_mins: d.predicted_mins,
+            eta_time:       d.eta_time,
+            ci_low_mins:    d.ci_low_mins,
+            ci_high_mins:   d.ci_high_mins,
+            distance_km:    d.distance_km,
+            gps_used:       d.gps_used,
+          };
+        }
+        return { stop, predicted_mins: null, eta_time: '--:--', error: true };
+      });
+
+      return res.json({
+        busNumber: busDoc.busNumber, model,
+        gps_used: !!liveGPS.bus_lat, predictions,
+        source: 'fallback_parallel',
+      });
     }
 
-    res.json({ busNumber: busDoc.busNumber, model, gps_used: !!liveGPS.bus_lat, predictions: results });
+    res.json({
+      busNumber:  busDoc.busNumber,
+      model,
+      gps_used:   !!liveGPS.bus_lat,
+      predictions: data.predictions,
+      source:      'batch',
+    });
   } catch (err) {
     res.status(503).json({ error: 'AI service unavailable.', detail: err.message });
   }

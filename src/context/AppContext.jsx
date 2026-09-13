@@ -1,14 +1,12 @@
-import React, { createContext, useState, useEffect, useCallback, useRef } from 'react';
+﻿import React, { createContext, useState, useEffect, useCallback, useRef } from 'react';
 import { io as socketIO } from 'socket.io-client';
 import { getStudentAlerts } from '../utils/studentHelpers';
 import { apiFetch } from '../utils/apiFetch';
+import { API_URL as API, SOCKET_URL } from '../utils/config';
 
 export { getMyStudent, getStudentAlerts, minsToTime, computeHistoryStats, weatherDelayMins } from '../utils/studentHelpers';
 
 export const AppContext = createContext();
-
-const API         = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
-const SOCKET_URL  = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
 
 // ── Geo constants — expanded bounding box covering all routes ─────────────────
 // NW: Narasaraopeta (16.22°N, 80.06°E) → SE: Repalle/Bapatla (15.89°N, 80.83°E)
@@ -180,6 +178,8 @@ const normaliseBus = (b) => ({
   fuel:          b.fuel         || 100,
   nextStop:      b.nextStop     || (b.stopSequence?.[0] || ''),
   eta:           b.etaToNextStop || 0,
+  driverRiskScore: b.driverRiskScore || 0,
+  driverSuspended: b.driverSuspended || false,
   driverChecklist: (b.driverChecklist || []).map(c => ({ task: c.task, done: c.done }))
 });
 
@@ -195,6 +195,15 @@ export const AppProvider = ({ children }) => {
       return saved ? JSON.parse(saved) : null;
     } catch { return null; }
   });
+
+  // ── Stable primitive extracts — used in useEffect/useCallback dep arrays ──
+  // Rolldown (Vite 8) does not support optional chaining inside dep arrays.
+  // Extract here once; components read these stable references.
+  const userToken       = currentUser ? currentUser.token          : null;
+  const userRole        = currentUser ? currentUser.role           : null;
+  const userInstitutionId = currentUser ? currentUser.institutionId  : null;
+  const userId          = currentUser ? (currentUser._id || currentUser.id) : null;
+  const userStudentId   = currentUser ? currentUser.studentId       : null;
 
   // Persist / clear session
   useEffect(() => {
@@ -239,7 +248,7 @@ export const AppProvider = ({ children }) => {
     const logoutIn = Math.max(0, msRemaining - 30_000);
     const timer = setTimeout(() => setCurrentUser(null), logoutIn);
     return () => clearTimeout(timer);
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   const [studentFeedbacks, setStudentFeedbacks] = useState([]);
 
@@ -452,7 +461,7 @@ export const AppProvider = ({ children }) => {
     } else {
       setStudentFeedbacks([]);
     }
-  }, [currentUser?.id, currentUser?.role, currentUser?.token, fetchStudentProfile, fetchStudentFeedbacks]);
+  }, [userId, userRole, userToken, fetchStudentProfile, fetchStudentFeedbacks]);
 
   // ── API: Update profile ──
   const updateUserProfile = async ({ name, email, phone, password }) => {
@@ -477,44 +486,131 @@ export const AppProvider = ({ children }) => {
 
   // Live weather & academic state (controls AI prediction behavior)
   const [weather, setWeather] = useState('Sunny');
-  const [weatherSource, setWeatherSource] = useState('manual'); // 'manual' | 'gps'
+  const [weatherSource, setWeatherSource] = useState('loading'); // 'loading' | 'campus' | 'gps' | 'manual'
+  const [weatherToday,   setWeatherToday]   = useState('Sunny'); // current
+  const [weatherTomorrow,setWeatherTomorrow] = useState(null);   // tomorrow forecast
   const [academicPeriod, setAcademicPeriod] = useState('Regular Semester');
+  const [academicPeriodUpdatedBy, setAcademicPeriodUpdatedBy] = useState(null);
 
-  // ── Auto-fetch real weather from Open-Meteo based on GPS coords ─────────────
-  // Called every time the driver pushes GPS. No API key required.
-  const fetchWeatherFromGPS = async (lat, lng) => {
+  // ── WMO code → our 3-state model ──────────────────────────────────────────
+  const wmoToCondition = (code, precip = 0) => {
+    if (code === 45 || code === 48) return 'Foggy';
+    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82) || precip > 0.2) return 'Rainy';
+    if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) return 'Rainy';
+    if (code >= 95) return 'Rainy';
+    return 'Sunny';
+  };
+
+  // ── Fetch weather from Open-Meteo for any lat/lng ─────────────────────────
+  // Returns { today, tomorrow } conditions. No API key required.
+  const fetchWeatherForLocation = useCallback(async (lat, lng) => {
     try {
       const res = await fetch(
-        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}` +
-        `&current=weather_code,wind_speed_10m,precipitation&timezone=auto`
+        `https://api.open-meteo.com/v1/forecast` +
+        `?latitude=${lat}&longitude=${lng}` +
+        `&current=weather_code,precipitation` +
+        `&daily=weather_code,precipitation_sum` +
+        `&timezone=auto&forecast_days=2`
       );
-      if (!res.ok) return;
+      if (!res.ok) return null;
       const data = await res.json();
-      const code = data.current?.weather_code ?? 0;
-      const precip = data.current?.precipitation ?? 0;
+      const todayCode    = data.current?.weather_code  ?? 0;
+      const todayPrecip  = data.current?.precipitation ?? 0;
+      const todayCondition = wmoToCondition(todayCode, todayPrecip);
 
-      // WMO weather code → our 3-state model
-      // 0-1 = clear, 2-3 = partly cloudy → Sunny
-      // 45,48 = fog → Foggy
-      // 51-67, 80-82 = rain/drizzle → Rainy
-      // 71-77, 85-86 = snow → Rainy (treated as heavy delay)
-      // 95-99 = thunderstorm → Rainy
-      let condition = 'Sunny';
-      if (code === 45 || code === 48) condition = 'Foggy';
-      else if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82) || precip > 0.2) condition = 'Rainy';
-      else if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) condition = 'Rainy';
-      else if (code >= 95) condition = 'Rainy';
-
-      setWeather(condition);
-      setWeatherSource('gps');
+      // Tomorrow: day index 1 in daily arrays
+      let tomorrowCondition = null;
+      if (data.daily?.weather_code?.length > 1) {
+        const tCode   = data.daily.weather_code[1]     ?? 0;
+        const tPrecip = data.daily.precipitation_sum[1] ?? 0;
+        tomorrowCondition = wmoToCondition(tCode, tPrecip);
+      }
+      return { today: todayCondition, tomorrow: tomorrowCondition };
     } catch {
-      // silently keep existing weather state
+      return null;
+    }
+  }, []);
+
+  // ── Auto-fetch weather on login using campus GPS ───────────────────────────
+  // Runs once when the user logs in and their institutionId is known.
+  // For drivers: re-runs on each GPS push (real device location).
+  useEffect(() => {
+    if (!currentUser?.token || !currentUser?.institutionId) return;
+    let cancelled = false;
+
+    const fetchCampusWeather = async () => {
+      try {
+        // Get institution campus coords
+        const res = await fetch(`${API}/institutions/${currentUser.institutionId}`, {
+          headers: { Authorization: `Bearer ${currentUser.token}` },
+        });
+        if (!res.ok || cancelled) return;
+        const inst = await res.json();
+        const lat  = inst?.campusLat;
+        const lng  = inst?.campusLng;
+
+        if (lat && lng) {
+          const wx = await fetchWeatherForLocation(lat, lng);
+          if (wx && !cancelled) {
+            setWeather(wx.today);
+            setWeatherToday(wx.today);
+            setWeatherTomorrow(wx.tomorrow);
+            setWeatherSource('campus');
+          }
+        }
+
+        // Sync academicPeriod from institution DB
+        if (inst?.academicPeriod && !cancelled) {
+          setAcademicPeriod(inst.academicPeriod);
+          setAcademicPeriodUpdatedBy(inst.academicPeriodUpdatedBy || null);
+        }
+      } catch { /* keep defaults */ }
+    };
+
+    fetchCampusWeather();
+    return () => { cancelled = true; };
+  }, [userInstitutionId, userToken, fetchWeatherForLocation]);
+
+  // ── Update weather from driver's live GPS (overrides campus-based) ─────────
+  // Called every time the driver pushes GPS. No API key required.
+  const fetchWeatherFromGPS = async (lat, lng) => {
+    const wx = await fetchWeatherForLocation(lat, lng);
+    if (wx) {
+      setWeather(wx.today);
+      setWeatherToday(wx.today);
+      if (wx.tomorrow) setWeatherTomorrow(wx.tomorrow);
+      setWeatherSource('gps');
     }
   };
+
+  // ── Update academic period (institution_admin only) ───────────────────────
+  const updateAcademicPeriod = useCallback(async (newPeriod) => {
+    if (!currentUser?.token) return false;
+    try {
+      const res = await fetch(`${API}/institutions/me/academic-period`, {
+        method:  'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
+        body:    JSON.stringify({ academicPeriod: newPeriod }),
+      });
+      const data = await res.json();
+      if (!res.ok) { triggerToast(data.message || 'Could not update.', 'danger'); return false; }
+      setAcademicPeriod(newPeriod);
+      triggerToast(`Academic calendar set to "${newPeriod}".`, 'success');
+      return true;
+    } catch { triggerToast('Server error.', 'danger'); return false; }
+  }, [userToken]);
 
   // Emergency SOS state
   const [sosActive, setSosActive]   = useState(false);
   const [sosMessages, setSosMessages] = useState([]);
+
+  // ── Safety risk state ─────────────────────────────────────────────────────
+  // Live overspeed events received via socket (for admin dashboard live feed)
+  const [riskEvents,    setRiskEvents]    = useState([]);   // last 50 overspeed events this session
+  const [unackRiskCount, setUnackRiskCount] = useState(0); // unacknowledged count badge
+  // Buzzer state for driver — fires when bus:overspeed_buzzer is received
+  const [buzzerActive,  setBuzzerActive]  = useState(false);
+  const [buzzerEvent,   setBuzzerEvent]   = useState(null); // the triggering event payload
 
   // Socket.io connection status — shown in Header
   const [socketConnected, setSocketConnected] = useState(false);
@@ -535,7 +631,7 @@ export const AppProvider = ({ children }) => {
       setBuses(data.map(normaliseBus));
     } catch { /* keep existing state */ }
     finally { setBusesLoading(false); }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // Fetch buses on login (initial full load)
   // Also fetch institution campus coords so maps show the correct pinned location
@@ -547,20 +643,20 @@ export const AppProvider = ({ children }) => {
     } else {
       setBuses([]);
     }
-  }, [currentUser?.token, fetchBuses]);
+  }, [userToken, fetchBuses]);
 
   // ── Real-time bus updates via Socket.io ───────────────────────────────────
   // Replaces the old 10-second polling interval.
   // Server emits bus:gps_update and bus:status_update whenever a driver pushes.
   useEffect(() => {
-    if (!currentUser?.token || !currentUser?.institutionId) return;
+    if (!userToken || !userInstitutionId) return;
 
     const socket = socketIO(SOCKET_URL, {
       // Start with polling, upgrade to WebSocket once connection is stable.
       // This prevents the "WebSocket closed before connection established" error
       // that occurs when WebSocket is tried first on a cold server start.
       transports:           ['polling', 'websocket'],
-      auth:                 { token: currentUser.token },
+      auth:                 { token: userToken },
       reconnectionDelay:    3000,
       reconnectionDelayMax: 10000,
       reconnectionAttempts: 15,
@@ -570,7 +666,19 @@ export const AppProvider = ({ children }) => {
     // Join institution room so we only receive our own data
     socket.on('connect', () => {
       setSocketConnected(true);
-      socket.emit('join_institution', currentUser.institutionId);
+      socket.emit('join_institution', userInstitutionId);
+      // Join personal room so targeted notifications arrive only to this user
+      if (userId) {
+        socket.emit('join_user', userId);
+      }
+      // Join role room so role-scoped notifications are routed correctly:
+      //   role:student:{instId}  — boarding alerts for all students
+      //   role:driver:{instId}   — driver operational alerts
+      //   role:admin:{instId}    — fleet/safety alerts for admin + institution_admin
+      socket.emit('join_role', {
+        role:          userRole,
+        institutionId: userInstitutionId,
+      });
     });
 
     socket.on('disconnect', () => setSocketConnected(false));
@@ -582,15 +690,46 @@ export const AppProvider = ({ children }) => {
         b.number === update.busNumber
           ? {
               ...b,
-              gpsLat:        update.gpsLat,
-              gpsLng:        update.gpsLng,
-              speed:         update.speed,
-              fuel:          update.fuel   ?? b.fuel,
-              status:        update.status,
-              nextStop:      update.nextStop,
-              eta:           update.etaToNextStop,
-              remainingStops: update.remainingStops || b.remainingStops,
+              gpsLat:          update.gpsLat,
+              gpsLng:          update.gpsLng,
+              gpsUpdatedAt:    update.gpsUpdatedAt,
+              speed:           update.speed,
+              fuel:            update.fuel      ?? b.fuel,
+              status:          update.status,
+              nextStop:        update.nextStop,
+              eta:             update.etaToNextStop,
+              remainingStops:  update.remainingStops || b.remainingStops,
+              stopETAs:        update.stopETAs       ?? b.stopETAs,
+              driverRiskScore: update.driverRiskScore ?? b.driverRiskScore,
+              driverSuspended: update.driverSuspended ?? b.driverSuspended,
             }
+          : b
+      ));
+    });
+
+    // Bus GPS went stale (>5 min silence) — cron flipped it to Standby
+    socket.on('bus:gps_stale', (update) => {
+      setBuses(prev => prev.map(b =>
+        b.number === update.busNumber
+          ? { ...b, status: 'Standby', speed: 0, gpsStaleAt: update.staleAt }
+          : b
+      ));
+    });
+
+    // Driver explicitly confirmed arrival at a stop
+    socket.on('bus:stop_arrived', (update) => {
+      setBuses(prev => prev.map(b =>
+        b.number === update.busNumber
+          ? { ...b, nextStop: update.nextStop }
+          : b
+      ));
+    });
+
+    // Driver ended the trip
+    socket.on('bus:trip_ended', (update) => {
+      setBuses(prev => prev.map(b =>
+        b.number === update.busNumber
+          ? { ...b, status: 'Standby', speed: 0, eta: 0, remainingStops: [] }
           : b
       ));
     });
@@ -623,6 +762,22 @@ export const AppProvider = ({ children }) => {
       setTimeout(() => {
         setToasts(prev => prev.filter(t => t.id !== alert.id));
       }, 5000);
+    });
+
+    // Academic period changed by institution_admin — sync all open sessions
+    socket.on('institution:academic_period_updated', (data) => {
+      setAcademicPeriod(data.academicPeriod);
+      setAcademicPeriodUpdatedBy(data.updatedBy || null);
+      const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const alert = {
+        id:      `academic-${Date.now()}`,
+        message: `📅 Academic calendar updated to "${data.academicPeriod}" by ${data.updatedBy || 'admin'}.`,
+        type:    'info',
+        time,
+      };
+      setAlerts(prev => prev.some(a => a.id === alert.id) ? prev : [alert, ...prev.slice(0, 19)]);
+      setToasts(prev => [...prev, { ...alert }]);
+      setTimeout(() => setToasts(prev => prev.filter(t => t.id !== alert.id)), 5000);
     });
 
     // Real-time attendance — update student status and bus occupied count instantly
@@ -665,6 +820,73 @@ export const AppProvider = ({ children }) => {
       }, 8000); // SOS toasts stay longer
     });
 
+    // ── Safety: overspeed alert (admin + institution room) ────────────────────
+    socket.on('bus:overspeed', (data) => {
+      const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const label   = data.isCritical ? '🔴 CRITICAL SPEED' : '⚠️ Overspeed';
+      const message = `${label}: ${data.busNumber} (${data.driverName}) — ${data.speedKmh} km/h. Risk: ${data.riskScore}/100`;
+
+      // Prepend to live risk feed (keep last 50)
+      setRiskEvents(prev => [{ ...data, time }, ...prev].slice(0, 50));
+      setUnackRiskCount(prev => prev + 1);
+
+      // Also surface as an alert toast so admin sees it immediately
+      const alert = { id: data.riskEventId || Date.now(), message, type: data.isCritical ? 'danger' : 'warning', time };
+      setAlerts(prev => prev.some(a => a.id === alert.id) ? prev : [alert, ...prev.slice(0, 19)]);
+      setToasts(prev => [...prev, { ...alert }]);
+      setTimeout(() => setToasts(prev => prev.filter(t => t.id !== alert.id)), data.isCritical ? 10000 : 6000);
+
+      // Update risk score on the bus in state
+      setBuses(prev => prev.map(b =>
+        b.number === data.busNumber
+          ? { ...b, driverRiskScore: data.riskScore, driverSuspended: data.suspended }
+          : b
+      ));
+    });
+
+    // ── Safety: buzzer for driver (personal user room only) ───────────────────
+    socket.on('bus:overspeed_buzzer', (data) => {
+      setBuzzerActive(true);
+      setBuzzerEvent(data);
+      // Auto-dismiss buzzer after 15s if driver doesn't ack
+      setTimeout(() => setBuzzerActive(false), 15000);
+    });
+
+    // ── Safety: driver auto-suspended ─────────────────────────────────────────
+    socket.on('bus:driver_suspended', (data) => {
+      const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      const message = `🚫 AUTO-SUSPENDED: ${data.driverName} (${data.busNumber}) — risk score ${data.riskScore}/100`;
+      const alert = { id: `susp-${data.busNumber}-${Date.now()}`, message, type: 'danger', time };
+      setAlerts(prev => [alert, ...prev.slice(0, 19)]);
+      setToasts(prev => [...prev, { ...alert }]);
+      setTimeout(() => setToasts(prev => prev.filter(t => t.id !== alert.id)), 12000);
+
+      setBuses(prev => prev.map(b =>
+        b.number === data.busNumber
+          ? { ...b, status: 'Standby', driverSuspended: true, driverRiskScore: data.riskScore }
+          : b
+      ));
+    });
+
+    // ── Safety: driver reinstated (admin action) ──────────────────────────────
+    socket.on('bus:driver_reinstated', (data) => {
+      const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      // For drivers: show a toast that they can proceed
+      setBuzzerActive(false);
+      setBuzzerEvent(null);
+      const busPrefix = data.busNumber ? 'Bus ' + data.busNumber + ': ' : '';
+      const message = '\u2705 ' + busPrefix + 'Your account has been reinstated. ' + (data.note || '');
+      const alert = { id: `reinstate-${Date.now()}`, message, type: 'success', time };
+      setToasts(prev => [...prev, { ...alert }]);
+      setTimeout(() => setToasts(prev => prev.filter(t => t.id !== alert.id)), 8000);
+
+      setBuses(prev => prev.map(b =>
+        b.number === data.busNumber
+          ? { ...b, driverSuspended: false, driverRiskScore: 0 }
+          : b
+      ));
+    });
+
     socket.on('connect_error', () => {
       // Silent — fallback poll keeps data fresh if WebSocket fails
     });
@@ -676,7 +898,8 @@ export const AppProvider = ({ children }) => {
       socket.disconnect();
       clearInterval(fallbackId);
     };
-  }, [currentUser?.token, currentUser?.institutionId, fetchBuses]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userToken, userInstitutionId, fetchBuses]); // socket useEffect — token + institution scope
 
   // ── Admin: fetch all drivers (for bus assignment panel) ─────────────────────
   const fetchAllDrivers = useCallback(async () => {
@@ -688,7 +911,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return [];
       return await res.json();
     } catch { return []; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── Admin: fetch unassigned drivers ──────────────────────────────────────────
   const fetchUnassignedDrivers = useCallback(async () => {
@@ -700,7 +923,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return [];
       return await res.json();
     } catch { return []; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── Admin: assign driver to bus ───────────────────────────────────────────────
   const assignDriverToBus = useCallback(async (busNumber, driverId) => {
@@ -717,7 +940,7 @@ export const AppProvider = ({ children }) => {
       await fetchBuses();
       return { success: true, message: data.message };
     } catch { return { success: false, message: 'Server error.' }; }
-  }, [currentUser?.token, fetchBuses]);
+  }, [userToken, fetchBuses]);
 
   // ── Admin: unassign driver from bus ──────────────────────────────────────
   const unassignDriverFromBus = useCallback(async (busNumber) => {
@@ -732,7 +955,7 @@ export const AppProvider = ({ children }) => {
       await fetchBuses();
       return { success: true };
     } catch { return { success: false }; }
-  }, [currentUser?.token, fetchBuses]);
+  }, [userToken, fetchBuses]);
 
   // ── Admin: set bus starting point ────────────────────────────────────────
   const setBusStartingPoint = useCallback(async (busNumber, startingPoint) => {
@@ -748,7 +971,7 @@ export const AppProvider = ({ children }) => {
       await fetchBuses();
       return { success: true, message: data.message };
     } catch { return { success: false, message: 'Server error.' }; }
-  }, [currentUser?.token, fetchBuses]);
+  }, [userToken, fetchBuses]);
   // Called by DriverDashboardView on a timer using browser Geolocation API
   const pushDriverGPS = useCallback(async ({ lat, lng, speed, fuel }) => {
     if (!currentUser?.token || currentUser.role !== 'driver') return null;
@@ -769,7 +992,7 @@ export const AppProvider = ({ children }) => {
       fetchWeatherFromGPS(lat, lng);
       return data; // { bus, stopETAs }
     } catch { return null; }
-  }, [currentUser?.token, currentUser?.role]);
+  }, [userToken, userRole]);
 
   // ── Driver status / delay update ─────────────────────────────────────────────
   const updateBusStatus = useCallback(async ({ status, delayMins }) => {
@@ -787,7 +1010,7 @@ export const AppProvider = ({ children }) => {
       ));
       if (delayMins) addAlert(`${updated.busNumber} reported a +${delayMins} min delay.`, 'warning');
     } catch { /* keep local */ }
-  }, [currentUser?.token, currentUser?.role]);
+  }, [userToken, userRole]);
 
   // ── Driver checklist toggle ──────────────────────────────────────────────────
   const toggleChecklistItem = useCallback(async (taskIndex, done) => {
@@ -812,7 +1035,7 @@ export const AppProvider = ({ children }) => {
         return { ...b, driverChecklist: cl };
       }));
     }
-  }, [currentUser?.token, currentUser?.role, currentUser?.id]);
+  }, [userToken, userRole, userId]);
 
   // ── Fetch available (unassigned) buses for driver signup ──────────────────
   const fetchAvailableBuses = async () => {
@@ -1007,7 +1230,7 @@ export const AppProvider = ({ children }) => {
       setAllFeedbacks(data);
     } catch { /* keep existing */ }
     finally { setFeedbacksLoading(false); }
-  }, [currentUser?.token, currentUser?.role]);
+  }, [userToken, userRole]);
 
   // Auto-fetch when admin logs in
   useEffect(() => {
@@ -1017,7 +1240,7 @@ export const AppProvider = ({ children }) => {
     } else {
       setAllFeedbacks([]);
     }
-  }, [currentUser?.role, currentUser?.token, fetchAllFeedbacks]);
+  }, [userRole, userToken, fetchAllFeedbacks]);
 
   // ── Admin: update feedback status / add note ──────────────────────────────
   const updateFeedbackStatus = useCallback(async (feedbackId, status, adminNote = '') => {
@@ -1039,7 +1262,7 @@ export const AppProvider = ({ children }) => {
       triggerToast(`Feedback marked as "${status}".`, 'success');
       return true;
     } catch { triggerToast('Cannot reach server.', 'danger'); return false; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // Resolve Alert helper
   const addAlert = (message, type) => {
@@ -1117,7 +1340,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return null;
       return await res.json(); // { date, totals, perBus }
     } catch { return null; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: fetch today's attendance for a specific bus (driver view) ─────────
   const fetchBusAttendance = useCallback(async (busNumber) => {
@@ -1129,7 +1352,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return [];
       return await res.json();
     } catch { return []; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: fetch a student's attendance history ──────────────────────────────
   const fetchStudentAttendance = useCallback(async (studentId) => {
@@ -1141,7 +1364,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return [];
       return await res.json();
     } catch { return []; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: mark a student absent ────────────────────────────────────────────
   const markStudentAbsent = useCallback(async (studentId) => {
@@ -1163,7 +1386,7 @@ export const AppProvider = ({ children }) => {
       triggerToast(data.message, 'info');
       return true;
     } catch { triggerToast('Cannot reach server.', 'danger'); return false; }
-  }, [currentUser?.token, fetchBuses]);
+  }, [userToken, fetchBuses]);
 
   // Emergency SOS Activation trigger
   const triggerSOS = (busId, reason) => {
@@ -1243,7 +1466,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return null;
       return await res.json();
     } catch { return null; }
-  }, [currentUser?.token, weather, academicPeriod]);
+  }, [userToken, weather, academicPeriod]);
 
   // ── AI: predict for ALL stops on a bus route (uses live GPS automatically) ──
   const predictAllStops = useCallback(async ({ model = 'XGBoost', busNumber }) => {
@@ -1262,7 +1485,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return null;
       return await res.json();
     } catch { return null; }
-  }, [currentUser?.token, weather, academicPeriod]);
+  }, [userToken, weather, academicPeriod]);
 
   // ── AI: optimize route (GPS auto-resolved from bus doc) ───────────────────
   const optimizeRoute = useCallback(async ({
@@ -1286,7 +1509,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return null;
       return await res.json();
     } catch { return null; }
-  }, [currentUser?.token, weather]);
+  }, [userToken, weather]);
 
   // ── AI: fetch model stats ─────────────────────────────────────────────────
   const fetchAIModelStats = useCallback(async () => {
@@ -1298,7 +1521,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return null;
       return await res.json();
     } catch { return null; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── AI: trigger retraining (admin) ───────────────────────────────────────
   const retrainAIModels = useCallback(async () => {
@@ -1313,7 +1536,7 @@ export const AppProvider = ({ children }) => {
       triggerToast(data.message, 'success');
       return true;
     } catch { triggerToast('AI service unavailable.', 'danger'); return false; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── Allocation: preview (dry-run) ────────────────────────────────────────
   const previewAllocation = useCallback(async () => {
@@ -1326,7 +1549,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return null;
       return await res.json(); // { allocated, unallocated, perBus, summary, saved: false }
     } catch { return null; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── Allocation: run + save ────────────────────────────────────────────────
   const runAllocation = useCallback(async () => {
@@ -1352,7 +1575,7 @@ export const AppProvider = ({ children }) => {
 
       return data;
     } catch { triggerToast('Cannot reach server.', 'danger'); return null; }
-  }, [currentUser?.token, currentUser?.role, fetchBuses, fetchStudentProfile]);
+  }, [userToken, userRole, fetchBuses, fetchStudentProfile]);
 
   // ── Prediction: historical adjustment for a stop ─────────────────────────
   const fetchPredictionAdjustment = useCallback(async (stop, { days = 14, weather: w = '' } = {}) => {
@@ -1367,7 +1590,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return { adjustmentMins: 0, sampleCount: 0 };
       return await res.json(); // { stop, days, adjustmentMins, sampleCount, weather }
     } catch { return { adjustmentMins: 0, sampleCount: 0 }; }
-  }, [currentUser?.token]);
+  }, [userToken]);
   const [boardingStopsFromDB, setBoardingStopsFromDB] = useState([]);
   // Dynamic stop coords from DB — keyed by stop name, each { lat, lng }
   const [dbStopCoords, setDbStopCoords] = useState({});
@@ -1444,7 +1667,7 @@ export const AppProvider = ({ children }) => {
       const data = await res.json();
       return data.log;
     } catch { return null; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: fetch a student's prediction history from DB ─────────────────────
   const fetchPredictionHistory = useCallback(async (studentId) => {
@@ -1457,7 +1680,7 @@ export const AppProvider = ({ children }) => {
       const data = await res.json();
       return data.history || [];
     } catch { return []; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: fetch prediction accuracy stats ──────────────────────────────────
   const fetchPredictionAccuracy = useCallback(async (days = 30) => {
@@ -1469,7 +1692,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return null;
       return await res.json();
     } catch { return null; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: fetch admin prediction history (paginated) ───────────────────────
   const fetchAdminPredictionHistory = useCallback(async ({ date = '', busNumber = '', limit = 30, skip = 0 } = {}) => {
@@ -1484,7 +1707,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return { history: [], total: 0 };
       return await res.json();
     } catch { return { history: [], total: 0 }; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: fetch attendance summary report ──────────────────────────────────
   const fetchAttendanceSummary = useCallback(async (date = '') => {
@@ -1497,7 +1720,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return null;
       return await res.json();
     } catch { return null; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: fetch route performance report ───────────────────────────────────
   const fetchRoutePerformance = useCallback(async (days = 30) => {
@@ -1509,7 +1732,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return null;
       return await res.json();
     } catch { return null; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: fetch occupancy trend data for dashboard chart ───────────────────
   const fetchOccupancyTrend = useCallback(async (date = '') => {
@@ -1522,7 +1745,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return null;
       return await res.json(); // { date, labels, actual, predicted }
     } catch { return null; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: fetch feedback summary report ────────────────────────────────────
   const fetchFeedbackSummary = useCallback(async () => {
@@ -1534,7 +1757,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return null;
       return await res.json();
     } catch { return null; }
-  }, [currentUser?.token]);
+  }, [userToken]);
   const fetchMyNotifications = useCallback(async ({ limit = 20, skip = 0, unread = false } = {}) => {
     if (!currentUser?.token) return { notifications: [], unreadCount: 0 };
     try {
@@ -1545,7 +1768,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return { notifications: [], unreadCount: 0 };
       return await res.json(); // { notifications, total, unreadCount }
     } catch { return { notifications: [], unreadCount: 0 }; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: mark a single notification as read ───────────────────────────────
   const markNotificationRead = useCallback(async (notifId) => {
@@ -1556,7 +1779,7 @@ export const AppProvider = ({ children }) => {
         headers: { Authorization: `Bearer ${currentUser.token}` },
       });
     } catch { /* silent */ }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: mark all notifications as read ───────────────────────────────────
   const markAllNotificationsRead = useCallback(async () => {
@@ -1567,7 +1790,7 @@ export const AppProvider = ({ children }) => {
         headers: { Authorization: `Bearer ${currentUser.token}` },
       });
     } catch { /* silent */ }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: admin broadcast notification ─────────────────────────────────────
   const broadcastNotification = useCallback(async ({ message, type = 'info', recipientRole = 'all', relatedBus = '' }) => {
@@ -1583,7 +1806,7 @@ export const AppProvider = ({ children }) => {
       triggerToast('Notification broadcast sent.', 'success');
       return true;
     } catch { triggerToast('Cannot reach server.', 'danger'); return false; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: trigger SOS (driver) ─────────────────────────────────────────────
   const triggerSOSApi = useCallback(async ({ reason, lat, lng }) => {
@@ -1598,7 +1821,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) { triggerToast(data.message, 'danger'); return null; }
       return data.emergency;
     } catch { triggerToast('Cannot reach server.', 'danger'); return null; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: fetch active emergencies ─────────────────────────────────────────
   const fetchActiveEmergencies = useCallback(async () => {
@@ -1610,7 +1833,7 @@ export const AppProvider = ({ children }) => {
       if (!res.ok) return { count: 0, emergencies: [] };
       return await res.json();
     } catch { return { count: 0, emergencies: [] }; }
-  }, [currentUser?.token]);
+  }, [userToken]);
 
   // ── API: resolve an emergency (admin) ────────────────────────────────────
   const resolveEmergency = useCallback(async (emergencyId, resolution = '') => {
@@ -1627,7 +1850,94 @@ export const AppProvider = ({ children }) => {
       await fetchBuses(); // refresh bus statuses
       return true;
     } catch { triggerToast('Cannot reach server.', 'danger'); return false; }
-  }, [currentUser?.token, fetchBuses]);
+  }, [userToken, fetchBuses]);
+
+  // ── API: fetch risk events (admin) ────────────────────────────────────────
+  const fetchRiskEvents = useCallback(async ({
+    busNumber = '', type = '', days = 7, limit = 50, skip = 0, unacknowledged = false,
+  } = {}) => {
+    if (!currentUser?.token) return { events: [], total: 0, unackCount: 0, suspendedBuses: [] };
+    try {
+      const params = new URLSearchParams({ days, limit, skip });
+      if (busNumber)      params.set('busNumber', busNumber);
+      if (type)           params.set('type', type);
+      if (unacknowledged) params.set('unacknowledged', 'true');
+      const res = await fetch(`${API}/buses/risk/events?${params}`, {
+        headers: { Authorization: `Bearer ${currentUser.token}` },
+      });
+      if (!res.ok) return { events: [], total: 0, unackCount: 0, suspendedBuses: [] };
+      const data = await res.json();
+      // Sync unack badge count with server reality
+      setUnackRiskCount(data.unackCount || 0);
+      return data;
+    } catch { return { events: [], total: 0, unackCount: 0, suspendedBuses: [] }; }
+  }, [userToken]);
+
+  // ── API: fetch per-bus risk summary (admin fleet health) ─────────────────
+  const fetchRiskSummary = useCallback(async () => {
+    if (!currentUser?.token) return [];
+    try {
+      const res = await fetch(`${API}/buses/risk/summary`, {
+        headers: { Authorization: `Bearer ${currentUser.token}` },
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return data.summary || [];
+    } catch { return []; }
+  }, [userToken]);
+
+  // ── API: acknowledge one risk event ──────────────────────────────────────
+  const acknowledgeRiskEvent = useCallback(async (eventId) => {
+    if (!currentUser?.token) return false;
+    try {
+      const res = await fetch(`${API}/buses/risk/events/${eventId}/acknowledge`, {
+        method:  'PUT',
+        headers: { Authorization: `Bearer ${currentUser.token}` },
+      });
+      if (res.ok) setUnackRiskCount(prev => Math.max(0, prev - 1));
+      return res.ok;
+    } catch { return false; }
+  }, [userToken]);
+
+  // ── API: acknowledge all risk events ─────────────────────────────────────
+  const acknowledgeAllRiskEvents = useCallback(async () => {
+    if (!currentUser?.token) return false;
+    try {
+      const res = await fetch(`${API}/buses/risk/events/acknowledge-all`, {
+        method:  'PUT',
+        headers: { Authorization: `Bearer ${currentUser.token}` },
+      });
+      if (res.ok) {
+        setUnackRiskCount(0);
+        setRiskEvents(prev => prev.map(e => ({ ...e, acknowledged: true })));
+        triggerToast('All risk events acknowledged.', 'success');
+      }
+      return res.ok;
+    } catch { return false; }
+  }, [userToken]);
+
+  // ── API: reinstate a suspended driver (admin) ─────────────────────────────
+  const reinstateDriver = useCallback(async (busNumber, note = '') => {
+    if (!currentUser?.token) return false;
+    try {
+      const res = await fetch(`${API}/buses/${encodeURIComponent(busNumber)}/reinstate`, {
+        method:  'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
+        body:    JSON.stringify({ note }),
+      });
+      const data = await res.json();
+      if (!res.ok) { triggerToast(data.message || 'Reinstatement failed.', 'danger'); return false; }
+      triggerToast(`${data.bus?.driverName || busNumber} reinstated successfully.`, 'success');
+      await fetchBuses();
+      return true;
+    } catch { triggerToast('Cannot reach server.', 'danger'); return false; }
+  }, [userToken, fetchBuses]);
+
+  // ── Dismiss buzzer (driver acknowledges the alert) ────────────────────────
+  const dismissBuzzer = useCallback(() => {
+    setBuzzerActive(false);
+    setBuzzerEvent(null);
+  }, []);
 
   return (
     <AppContext.Provider value={{
@@ -1650,8 +1960,12 @@ export const AppProvider = ({ children }) => {
       weather,
       setWeather,
       weatherSource,
+      weatherToday,
+      weatherTomorrow,
       academicPeriod,
       setAcademicPeriod,
+      academicPeriodUpdatedBy,
+      updateAcademicPeriod,
       buses,
       setBuses,
       busesLoading,
@@ -1725,7 +2039,18 @@ export const AppProvider = ({ children }) => {
       triggerToast,
       toasts,
       dismissToast,
-      socketConnected
+      socketConnected,
+      // ── Safety risk ─────────────────────────────────────────────────────
+      riskEvents,
+      unackRiskCount,
+      buzzerActive,
+      buzzerEvent,
+      dismissBuzzer,
+      fetchRiskEvents,
+      fetchRiskSummary,
+      acknowledgeRiskEvent,
+      acknowledgeAllRiskEvents,
+      reinstateDriver,
     }}>
       {children}
     </AppContext.Provider>

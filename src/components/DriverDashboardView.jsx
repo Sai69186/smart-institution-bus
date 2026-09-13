@@ -3,18 +3,19 @@ import { AppContext, calcStopETAs } from '../context/AppContext';
 import {
   Bus, Fuel, Navigation, Clock, Users, CheckCircle,
   AlertTriangle, ShieldAlert, ArrowRight, MapPin, Activity,
-  WifiOff, Satellite
+  WifiOff, Satellite, Gauge, AlertOctagon, Volume2, VolumeX,
 } from 'lucide-react';
 import FleetMap from './FleetMap';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { API_URL as API } from '../utils/config';
 
 const DriverDashboardView = ({ setCurrentView }) => {
   const {
     currentUser, buses,
     triggerSOS, addAlert,
     pushDriverGPS, updateBusStatus, toggleChecklistItem,
-    triggerToast, weather, weatherSource
+    triggerToast, weather, weatherSource,
+    buzzerActive, buzzerEvent, dismissBuzzer,
   } = useContext(AppContext);
 
   // Find this driver's bus by driverId OR busNumber stored in currentUser
@@ -22,6 +23,76 @@ const DriverDashboardView = ({ setCurrentView }) => {
     b.driverId?.toString() === currentUser?.id?.toString() ||
     b.number === currentUser?.busNumber
   );
+
+  // ── Web Audio buzzer — plays an oscillating alarm tone (no file needed) ───
+  const audioCtxRef = useRef(null);
+  const buzzerNodesRef = useRef([]);
+
+  const playBuzzer = useCallback(() => {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      audioCtxRef.current = ctx;
+      const nodes = [];
+
+      // Two alternating tones — classic alarm pattern
+      const freqs  = [880, 660];
+      const cycleMs = 400;
+
+      freqs.forEach((freq, idx) => {
+        const osc  = ctx.createOscillator();
+        const gain = ctx.createGain();
+
+        osc.type      = 'square';
+        osc.frequency.value = freq;
+        gain.gain.value = 0;
+
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        nodes.push({ osc, gain });
+
+        // Toggle gain on/off in alternating cycles
+        let tick = idx;
+        const id = setInterval(() => {
+          gain.gain.setTargetAtTime(tick % 2 === 0 ? 0.3 : 0, ctx.currentTime, 0.01);
+          tick++;
+        }, cycleMs);
+        nodes.push({ id }); // store interval id too
+      });
+
+      buzzerNodesRef.current = nodes;
+    } catch { /* AudioContext not supported — silent */ }
+  }, []);
+
+  const stopBuzzer = useCallback(() => {
+    buzzerNodesRef.current.forEach(n => {
+      if (n.id)   clearInterval(n.id);
+      if (n.osc)  try { n.osc.stop(); } catch { /* already stopped */ }
+    });
+    buzzerNodesRef.current = [];
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+  }, []);
+
+  // Start/stop buzzer tone when buzzerActive changes
+  useEffect(() => {
+    if (buzzerActive) {
+      playBuzzer();
+    } else {
+      stopBuzzer();
+    }
+    return stopBuzzer; // cleanup on unmount
+  }, [buzzerActive, playBuzzer, stopBuzzer]);
+
+  const handleDismissBuzzer = useCallback(() => {
+    stopBuzzer();
+    dismissBuzzer();
+  }, [stopBuzzer, dismissBuzzer]);
+
+  // Is this driver currently suspended?
+  const isSuspended = myBus?.driverSuspended ?? false;
 
   // ── Fetch assigned students from DB (not from stale mock state) ───────────
   const [myStudents, setMyStudents] = useState([]);
@@ -109,6 +180,48 @@ const DriverDashboardView = ({ setCurrentView }) => {
     if (reason && myBus) triggerSOS(myBus.id, reason);
   };
 
+  // ── Mark stop arrived explicitly (sends PUT /api/buses/me/arrive) ─────────
+  const [markingStop, setMarkingStop] = useState(null);
+  const handleMarkArrived = useCallback(async (stopName) => {
+    if (!currentUser?.token) return;
+    setMarkingStop(stopName);
+    try {
+      const res = await fetch(`${API}/buses/me/arrive`, {
+        method:  'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
+        body:    JSON.stringify({ stopName }),
+      });
+      if (res.ok) {
+        triggerToast(`✅ Arrived at ${stopName} confirmed.`, 'success');
+      } else {
+        const d = await res.json();
+        triggerToast(d.message || 'Failed to mark arrival.', 'danger');
+      }
+    } catch {
+      triggerToast('Server unreachable.', 'danger');
+    } finally {
+      setMarkingStop(null);
+    }
+  }, [currentUser?.token, triggerToast]);
+
+  // ── End trip ─────────────────────────────────────────────────────────────
+  const handleEndTrip = useCallback(async () => {
+    if (!currentUser?.token) return;
+    if (!window.confirm('Mark this trip as complete? Bus will be set to Standby.')) return;
+    try {
+      const res = await fetch(`${API}/buses/me/trip/end`, {
+        method:  'PUT',
+        headers: { Authorization: `Bearer ${currentUser.token}` },
+      });
+      if (res.ok) {
+        triggerToast('Trip ended. Bus is now Standby.', 'success');
+        stopGPS();
+      }
+    } catch {
+      triggerToast('Server unreachable.', 'danger');
+    }
+  }, [currentUser?.token, triggerToast, stopGPS]);
+
   // ── No bus assigned yet ───────────────────────────────────────────────────
   if (!myBus) return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
@@ -139,6 +252,72 @@ const DriverDashboardView = ({ setCurrentView }) => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
+
+      {/* ── Overspeed Buzzer Overlay ────────────────────────────────────────── */}
+      {buzzerActive && buzzerEvent && (
+        <div style={{
+          position: 'fixed', inset: 0, zIndex: 9999,
+          background: buzzerEvent.isCritical
+            ? 'rgba(239,68,68,0.92)'
+            : 'rgba(245,158,11,0.88)',
+          display: 'flex', flexDirection: 'column',
+          alignItems: 'center', justifyContent: 'center', gap: 18,
+          animation: 'pulse 0.5s ease-in-out infinite alternate',
+        }}>
+          <div style={{ fontSize: '4rem' }}>
+            {buzzerEvent.isCritical ? '🔴' : '⚡'}
+          </div>
+          <div style={{ fontFamily: 'var(--font-heading)', fontSize: '2rem', fontWeight: 900, color: '#fff', textAlign: 'center' }}>
+            {buzzerEvent.isCritical ? 'CRITICAL SPEED!' : 'OVERSPEED WARNING'}
+          </div>
+          <div style={{ fontSize: '3rem', fontWeight: 900, color: '#fff' }}>
+            {buzzerEvent.speedKmh} km/h
+          </div>
+          <div style={{ fontSize: '1rem', color: 'rgba(255,255,255,0.85)', textAlign: 'center' }}>
+            Speed limit: {buzzerEvent.limitKmh} km/h &nbsp;|&nbsp;
+            Excess: +{buzzerEvent.excessKmh} km/h
+          </div>
+          <div style={{ fontSize: '0.9rem', color: 'rgba(255,255,255,0.75)' }}>
+            Risk score: {buzzerEvent.riskScore}/100
+          </div>
+          <button
+            onClick={handleDismissBuzzer}
+            style={{
+              marginTop: 8, padding: '14px 40px',
+              borderRadius: 14, border: 'none',
+              background: 'rgba(255,255,255,0.25)',
+              color: '#fff', fontSize: '1rem', fontWeight: 800,
+              cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10,
+            }}>
+            <VolumeX size={20} /> Acknowledge &amp; Slow Down
+          </button>
+          <div style={{ fontSize: '0.72rem', color: 'rgba(255,255,255,0.6)', marginTop: 4 }}>
+            Auto-dismisses in 15 seconds · Admin has been alerted
+          </div>
+        </div>
+      )}
+
+      {/* ── Suspension Banner ─────────────────────────────────────────────── */}
+      {isSuspended && (
+        <div style={{
+          padding: '16px 20px',
+          background: 'rgba(239,68,68,0.12)',
+          border: '2px solid var(--rose)',
+          borderRadius: 14,
+          display: 'flex', alignItems: 'center', gap: 14,
+        }}>
+          <AlertOctagon size={28} style={{ color: 'var(--rose)', flexShrink: 0 }} />
+          <div>
+            <div style={{ fontWeight: 900, color: 'var(--rose)', fontSize: '0.95rem' }}>
+              🚫 Your account has been automatically suspended
+            </div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginTop: 3 }}>
+              {myBus?.driverSuspendedReason || 'Repeated speed violations detected.'}
+              &nbsp;Contact your transport administrator to be reinstated.
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Hero Banner ── */}
       <div className="page-hero page-hero-driver">
@@ -176,6 +355,23 @@ const DriverDashboardView = ({ setCurrentView }) => {
               {gpsStatus === 'tracking' ? <Satellite size={11} /> : <WifiOff size={11} />}
               {gpsStatus === 'tracking' ? 'GPS Live' : gpsStatus === 'denied' ? 'GPS Denied' : 'GPS Off'}
             </span>
+            {/* Risk score chip — amber/red when elevated */}
+            {myBus.driverRiskScore > 0 && (
+              <span style={{
+                background: myBus.driverRiskScore >= 75 ? 'rgba(239,68,68,0.18)'
+                          : myBus.driverRiskScore >= 50 ? 'rgba(245,158,11,0.18)'
+                          : 'rgba(251,191,36,0.14)',
+                padding: '3px 10px', borderRadius: 99,
+                color: myBus.driverRiskScore >= 75 ? 'var(--rose)'
+                     : myBus.driverRiskScore >= 50 ? 'var(--amber)'
+                     : '#f59e0b',
+                fontWeight: 700, fontSize: '0.72rem',
+                display: 'flex', alignItems: 'center', gap: 5,
+              }}>
+                <Gauge size={11} />
+                Risk {myBus.driverRiskScore}/100
+              </span>
+            )}
           </div>
           {lastGps && (
             <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 6 }}>
@@ -271,19 +467,35 @@ const DriverDashboardView = ({ setCurrentView }) => {
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: 6 }}>
               {(myBus.stopSequence || []).map(stop => {
-                const eta = stopETAs[stop];
+                const eta    = stopETAs[stop];
                 const isNext = stop === myBus.nextStop;
+                const isArrived = eta === 0;
                 return (
                   <div key={stop} style={{
                     padding: '7px 10px', borderRadius: 10,
-                    background: isNext ? 'var(--cyan-soft)' : 'var(--bg-tertiary)',
-                    border: `1px solid ${isNext ? 'var(--cyan)' : 'var(--card-border)'}`,
+                    background: isArrived ? 'var(--emerald-soft)' : isNext ? 'var(--cyan-soft)' : 'var(--bg-tertiary)',
+                    border: `1px solid ${isArrived ? 'var(--emerald)' : isNext ? 'var(--cyan)' : 'var(--card-border)'}`,
                     textAlign: 'center'
                   }}>
                     <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{stop}</div>
-                    <div style={{ fontSize: '0.9rem', fontWeight: 800, color: isNext ? 'var(--cyan)' : 'var(--text-primary)', marginTop: 2 }}>
-                      {eta != null ? `${eta}m` : '—'}
+                    <div style={{ fontSize: '0.9rem', fontWeight: 800, color: isArrived ? 'var(--emerald)' : isNext ? 'var(--cyan)' : 'var(--text-primary)', marginTop: 2 }}>
+                      {isArrived ? '✓ Here' : eta != null ? `${eta}m` : '—'}
                     </div>
+                    {/* Mark Arrived button shown for the next stop or stops within 2 min */}
+                    {(isNext || (eta != null && eta <= 2)) && !isArrived && (
+                      <button
+                        onClick={() => handleMarkArrived(stop)}
+                        disabled={markingStop === stop}
+                        style={{
+                          marginTop: 5, width: '100%', padding: '3px 0',
+                          fontSize: '0.58rem', fontWeight: 700, borderRadius: 6,
+                          background: 'var(--emerald)', color: '#fff', border: 'none',
+                          cursor: 'pointer', opacity: markingStop === stop ? 0.6 : 1,
+                        }}
+                      >
+                        {markingStop === stop ? '…' : 'Mark Arrived'}
+                      </button>
+                    )}
                   </div>
                 );
               })}
@@ -330,6 +542,10 @@ const DriverDashboardView = ({ setCurrentView }) => {
               <button className="btn btn-rose" style={{ width: '100%', justifyContent: 'flex-start' }}
                 onClick={handleSOS} disabled={myBus.status === 'Emergency'}>
                 <ShieldAlert size={15} /> {myBus.status === 'Emergency' ? 'SOS Active — Dispatched' : 'Emergency SOS'}
+              </button>
+              <button className="btn btn-secondary" style={{ width: '100%', justifyContent: 'flex-start', marginTop: 4, border: '1px solid var(--text-muted)', fontSize: '0.78rem' }}
+                onClick={handleEndTrip} disabled={myBus.status === 'Standby'}>
+                🏁 End Trip / Mark Complete
               </button>
             </div>
           </div>

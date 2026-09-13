@@ -6,7 +6,11 @@ const NotificationSchema = new mongoose.Schema({
   recipientId:   { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   recipientRole: {
     type:    String,
-    enum:    ['admin', 'student', 'driver', 'all'],
+    // 'admin_roles' = admin + institution_admin (both see fleet/operational alerts)
+    // 'student' = all students of the institution
+    // 'driver'  = all drivers of the institution
+    // 'all'     = institution-wide (used only for system announcements from institution_admin)
+    enum:    ['admin', 'institution_admin', 'admin_roles', 'student', 'driver', 'all'],
     default: 'all',
   },
 

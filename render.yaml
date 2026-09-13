@@ -1,0 +1,42 @@
+services:
+
+  # ── Main app: Node.js backend + React frontend (single URL) ──────────────────
+  - type: web
+    name: smart-institution-bus
+    runtime: node
+    rootDir: .
+    buildCommand: npm install && npm run build && cd server && npm install
+    startCommand: cd server && node index.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 10000
+      - key: MONGO_URI
+        sync: false          # set manually in Render dashboard — never commit secrets
+      - key: JWT_SECRET
+        sync: false          # generate: node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+      - key: PYTHON_SERVICE_URL
+        fromService:
+          name: campus-transit-ai
+          type: web
+          property: host
+          # Render auto-fills the internal URL of the Python service
+      - key: SPEED_WARN_KMH
+        value: 60
+      - key: SPEED_CRITICAL_KMH
+        value: 80
+      - key: RISK_SUSPENSION_THR
+        value: 75
+    healthCheckPath: /health
+
+  # ── Python AI microservice ────────────────────────────────────────────────────
+  - type: web
+    name: campus-transit-ai
+    runtime: python
+    rootDir: python_services
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    envVars:
+      - key: PORT
+        value: 5001

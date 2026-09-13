@@ -38,6 +38,7 @@ const SettingsView              = lazy(() => import('./components/SettingsView')
 const SuperAdminDashboard       = lazy(() => import('./components/SuperAdminDashboard'));
 const InstitutionAdminDashboard = lazy(() => import('./components/InstitutionAdminDashboard'));
 const ChangePasswordView        = lazy(() => import('./components/ChangePasswordView'));
+const SafetyRiskView            = lazy(() => import('./components/SafetyRiskView'));
 
 // Minimal inline fallback shown while a lazy chunk is loading
 const ViewLoader = () => (
@@ -182,6 +183,9 @@ const AppContent = () => {
       case 'emergency-mgmt':
         if (guard(ADMIN_ROLES)) return null;
         return <EmergencyView />;
+      case 'safety-risk':
+        if (guard(ADMIN_ROLES)) return null;
+        return <SafetyRiskView />;
       case 'prediction-history':
         if (guard(ADMIN_ROLES)) return null;
         return <PredictionHistoryView />;

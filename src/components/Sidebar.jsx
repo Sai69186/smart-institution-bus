@@ -6,7 +6,7 @@ import {
   Sliders, MessageSquare, History,
   TrendingUp, RefreshCw, BarChart2, ShieldAlert, Fuel, Zap,
   ChevronDown, ChevronUp, LogOut, Navigation, Activity,
-  ClipboardList, QrCode, Settings, Building2
+  ClipboardList, QrCode, Settings, Building2, ShieldCheck
 } from 'lucide-react';
 
 // ─── NAV DEFINITIONS PER ROLE ───────────────────────────────────────────────
@@ -51,6 +51,7 @@ const INSTITUTION_ADMIN_NAV = [
       { id: 'attendance-verification', label: 'Attendance',         icon: UserCheck },
       { id: 'notifications-alerts', label: 'Notifications',         icon: Bell },
       { id: 'emergency-mgmt',       label: 'Emergency SOS',         icon: ShieldAlert },
+      { id: 'safety-risk',          label: 'Safety Risk Monitor',   icon: ShieldCheck },
       { id: 'reports',              label: 'Reports',               icon: FileText },
       { id: 'feedback-review',      label: 'Feedback',              icon: MessageSquare },
       { id: 'admin-panel',          label: 'Admin Panel',           icon: Sliders },
@@ -106,6 +107,7 @@ const ADMIN_NAV = [
       { id: 'reports',                label: 'Reports Portal',            icon: FileText },
       { id: 'admin-panel',            label: 'Admin Control Panel',      icon: Sliders },
       { id: 'emergency-mgmt',         label: 'Emergency SOS Mgmt',       icon: ShieldAlert },
+      { id: 'safety-risk',            label: 'Safety Risk Monitor',      icon: ShieldCheck },
     ]
   },
   {

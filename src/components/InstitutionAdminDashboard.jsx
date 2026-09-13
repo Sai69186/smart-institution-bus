@@ -9,6 +9,7 @@ import GeocodePicker from './GeocodePicker';
 import L from 'leaflet';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
+import { API_URL as API } from '../utils/config';
 
 // Fix Leaflet default icons
 delete L.Icon.Default.prototype._getIconUrl;
@@ -18,11 +19,9 @@ L.Icon.Default.mergeOptions({
   shadowUrl:     'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
 });
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
-
 // ─── tab components ──────────────────────────────────────────────────────────
 
-const BusTab = ({ token, institutionId, triggerToast }) => {
+const BusTab = ({ token, institutionId, triggerToast, onCountChange }) => {
   const [buses, setBuses]       = useState([]);
   const [loading, setLoading]   = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -39,7 +38,10 @@ const BusTab = ({ token, institutionId, triggerToast }) => {
     try {
       const res  = await fetch(`${API}/buses`, { headers: hdr });
       const data = await res.json();
-      if (res.ok) setBuses(data);
+      if (res.ok) {
+        setBuses(data);
+        if (onCountChange) onCountChange(data.length);
+      }
     } catch { /* keep */ }
     finally { setLoading(false); }
   };
@@ -269,7 +271,7 @@ const BusTab = ({ token, institutionId, triggerToast }) => {
 };
 
 // ─── Students tab ─────────────────────────────────────────────────────────────
-const StudentsTab = ({ token, institutionId, triggerToast }) => {
+const StudentsTab = ({ token, institutionId, triggerToast, onCountChange }) => {
   const [students, setStudents]   = useState([]);
   const [loading, setLoading]     = useState(false);
   const [showForm, setShowForm]   = useState(false);
@@ -287,7 +289,10 @@ const StudentsTab = ({ token, institutionId, triggerToast }) => {
     try {
       const res  = await fetch(`${API}/students`, { headers: { Authorization:`Bearer ${token}` } });
       const data = await res.json();
-      if (res.ok) setStudents(data);
+      if (res.ok) {
+        setStudents(data);
+        if (onCountChange) onCountChange(data.length);
+      }
     } catch { /* keep */ }
     finally { setLoading(false); }
   };
@@ -602,58 +607,216 @@ const LocationTab = ({ token, institutionId, institution, onSaved, triggerToast 
   );
 };
 
+// ─── Drivers tab ─────────────────────────────────────────────────────────────
+const DriversTab = ({ token, institutionId, triggerToast, onCountChange }) => {
+  const [drivers, setDrivers] = useState([]);
+  const [buses,   setBuses]   = useState([]);
+  const [loading, setLoading] = useState(false);
+
+  const hdr = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+
+  const fetchDrivers = async () => {
+    setLoading(true);
+    try {
+      const [drRes, buRes] = await Promise.all([
+        fetch(`${API}/auth/drivers`,  { headers: hdr }),
+        fetch(`${API}/buses`,         { headers: hdr }),
+      ]);
+      const drData = drRes.ok ? await drRes.json() : [];
+      const buData = buRes.ok ? await buRes.json() : [];
+      setDrivers(drData);
+      setBuses(buData);
+      if (onCountChange) onCountChange(drData.length);
+    } catch { /* keep */ }
+    finally { setLoading(false); }
+  };
+
+  useEffect(() => { fetchDrivers(); }, []);
+
+  // Map driverId → bus so we can show which bus each driver is assigned to
+  const driverBusMap = {};
+  buses.forEach(b => { if (b.driverId) driverBusMap[b.driverId] = b.busNumber; });
+
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+        <h3 style={{ margin: 0, fontWeight: 700, fontSize: '1rem' }}>
+          Drivers — {institutionId ? 'your institution only' : ''}
+        </h3>
+        <button className="btn btn-secondary" style={{ fontSize: '0.75rem' }}
+          onClick={fetchDrivers} disabled={loading}>
+          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh
+        </button>
+      </div>
+
+      {/* Isolation notice */}
+      <div style={{
+        padding: '8px 14px', borderRadius: 8, marginBottom: 14, fontSize: '0.75rem',
+        background: 'rgba(6,182,212,0.07)', border: '1px solid rgba(6,182,212,0.2)',
+        color: 'var(--text-secondary)',
+      }}>
+        🔒 Showing only drivers registered under <strong>your institution</strong>.
+        Drivers from other institutions are not visible here.
+      </div>
+
+      {loading ? (
+        <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>
+          <RefreshCw size={20} className="animate-spin" style={{ display: 'block', margin: '0 auto 8px', opacity: 0.4 }} />
+          Loading drivers…
+        </div>
+      ) : drivers.length === 0 ? (
+        <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+          No drivers registered yet. Drivers self-register and select your institution during signup.
+        </div>
+      ) : (
+        <div className="table-container">
+          <table className="custom-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Phone</th>
+                <th>Assigned Bus</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {drivers.map(d => {
+                const assignedBus = driverBusMap[d._id?.toString()] || driverBusMap[d.id?.toString()];
+                return (
+                  <tr key={d._id || d.id}>
+                    <td style={{ fontWeight: 700 }}>{d.name}</td>
+                    <td style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>{d.email}</td>
+                    <td style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>{d.phone || '—'}</td>
+                    <td>
+                      {assignedBus ? (
+                        <span style={{ fontWeight: 700, color: 'var(--cyan)' }}>{assignedBus}</span>
+                      ) : (
+                        <span style={{ color: 'var(--amber)', fontSize: '0.8rem' }}>⚠ Unassigned</span>
+                      )}
+                    </td>
+                    <td>
+                      <span className={`badge ${assignedBus ? 'badge-active' : 'badge-warning'}`}
+                        style={{ fontSize: '0.65rem' }}>
+                        {assignedBus ? 'Assigned' : 'Pending'}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+};
+
 // ─── Main component ────────────────────────────────────────────────────────────
 const InstitutionAdminDashboard = ({ setCurrentView }) => {
-  const { currentUser, triggerToast, fetchInstitutionCampus } = useContext(AppContext);
+  const { currentUser, triggerToast, fetchInstitutionCampus, buses } = useContext(AppContext);
   const token         = currentUser?.token;
   const institutionId = currentUser?.institutionId;
 
   const [tab, setTab]           = useState('buses');
   const [institution, setInst]  = useState(null);
+  // Live counts — updated as tabs load data
+  const [liveCounts, setLiveCounts] = useState({ buses: null, students: null, drivers: null });
 
   const hdr = { Authorization:`Bearer ${token}`, 'Content-Type':'application/json' };
 
+  const loadInstitution = () => {
+    if (!institutionId) return;
+    fetch(`${API}/institutions/${institutionId}`, { headers: hdr })
+      .then(r => r.json())
+      .then(d => setInst(d))
+      .catch(() => {});
+  };
+
+  useEffect(() => { loadInstitution(); }, [institutionId]);
+
+  // Update live counts whenever buses context changes
   useEffect(() => {
-    if (institutionId) {
-      fetch(`${API}/institutions/${institutionId}`, { headers: hdr })
-        .then(r => r.json())
-        .then(d => setInst(d))
-        .catch(() => {});
+    if (buses?.length > 0) {
+      setLiveCounts(prev => ({ ...prev, buses: buses.length }));
     }
-  }, [institutionId]);
+  }, [buses?.length]);
 
   const TABS = [
-    { id:'buses',    label:'Fleet / Buses', icon: <Bus size={15} /> },
-    { id:'students', label:'Students',       icon: <Users size={15} /> },
-    { id:'location', label:'Campus Location',icon: <MapPin size={15} /> },
+    { id: 'buses',    label: 'Fleet / Buses',   icon: <Bus size={15} /> },
+    { id: 'students', label: 'Students',         icon: <Users size={15} /> },
+    { id: 'drivers',  label: 'Drivers',          icon: <UserPlus size={15} /> },
+    { id: 'location', label: 'Campus Location',  icon: <MapPin size={15} /> },
   ];
 
   return (
     <div className="view-container">
+
+      {/* ── Institution scope banner — makes isolation explicit ── */}
+      {institution && (
+        <div style={{
+          marginBottom: 16,
+          padding: '10px 16px',
+          borderRadius: 10,
+          background: 'rgba(99,102,241,0.08)',
+          border: '1px solid rgba(99,102,241,0.25)',
+          display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+        }}>
+          <span style={{ fontSize: '1rem' }}>🏛️</span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ fontWeight: 800, color: 'var(--violet)', fontSize: '0.88rem' }}>
+              {institution.name}
+            </span>
+            {(institution.city || institution.state) && (
+              <span style={{ color: 'var(--text-muted)', fontSize: '0.78rem', marginLeft: 8 }}>
+                {[institution.city, institution.state].filter(Boolean).join(', ')}
+              </span>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: 14, flexShrink: 0 }}>
+            {[
+              { label: 'Buses',    value: liveCounts.buses    ?? institution.busCount    ?? 0, color: 'var(--cyan)'    },
+              { label: 'Students', value: liveCounts.students ?? institution.studentCount ?? 0, color: 'var(--emerald)' },
+              { label: 'Drivers',  value: liveCounts.drivers  ?? '—',                          color: 'var(--primary)' },
+            ].map(c => (
+              <div key={c.label} style={{ textAlign: 'center' }}>
+                <div style={{ fontWeight: 800, color: c.color, fontSize: '0.9rem' }}>{c.value}</div>
+                <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>{c.label}</div>
+              </div>
+            ))}
+          </div>
+          <span style={{
+            padding: '2px 10px', borderRadius: 99, fontSize: '0.65rem', fontWeight: 700,
+            background: institution.status === 'active' ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)',
+            color: institution.status === 'active' ? 'var(--emerald)' : 'var(--rose)',
+            textTransform: 'uppercase',
+          }}>
+            {institution.status}
+          </span>
+        </div>
+      )}
+
       {/* Header */}
-      <div style={{ marginBottom:20 }}>
-        <h2 style={{ margin:0, fontSize:'1.4rem', fontWeight:800, display:'flex', alignItems:'center', gap:8 }}>
-          <Settings size={22} style={{ color:'var(--violet)' }} />
+      <div style={{ marginBottom: 20 }}>
+        <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Settings size={22} style={{ color: 'var(--violet)' }} />
           {institution?.name || 'Institution Admin'} — Management
         </h2>
-        {institution && (
-          <p style={{ margin:'4px 0 0', color:'var(--text-muted)', fontSize:'0.85rem' }}>
-            {institution.city}{institution.state ? `, ${institution.state}` : ''} ·{' '}
-            {institution.busCount ?? 0} buses · {institution.studentCount ?? 0} students
-          </p>
-        )}
+        <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+          All data shown is scoped exclusively to your institution.
+        </p>
       </div>
 
       {/* Tabs */}
-      <div style={{ display:'flex', gap:4, marginBottom:20, borderBottom:'2px solid var(--border)', paddingBottom:0 }}>
+      <div style={{ display: 'flex', gap: 4, marginBottom: 20, borderBottom: '2px solid var(--border)', paddingBottom: 0 }}>
         {TABS.map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
             style={{
-              background:'none', border:'none', cursor:'pointer',
-              padding:'8px 18px', fontWeight: tab===t.id ? 800 : 500,
-              color: tab===t.id ? 'var(--violet)' : 'var(--text-muted)',
-              borderBottom: tab===t.id ? '2px solid var(--violet)' : '2px solid transparent',
-              display:'flex', alignItems:'center', gap:6, fontSize:'0.88rem', marginBottom:'-2px',
+              background: 'none', border: 'none', cursor: 'pointer',
+              padding: '8px 18px', fontWeight: tab === t.id ? 800 : 500,
+              color: tab === t.id ? 'var(--violet)' : 'var(--text-muted)',
+              borderBottom: tab === t.id ? '2px solid var(--violet)' : '2px solid transparent',
+              display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.88rem', marginBottom: '-2px',
             }}>
             {t.icon}{t.label}
           </button>
@@ -662,10 +825,16 @@ const InstitutionAdminDashboard = ({ setCurrentView }) => {
 
       {/* Tab content */}
       {tab === 'buses' && (
-        <BusTab token={token} institutionId={institutionId} triggerToast={triggerToast} />
+        <BusTab token={token} institutionId={institutionId} triggerToast={triggerToast}
+          onCountChange={n => setLiveCounts(prev => ({ ...prev, buses: n }))} />
       )}
       {tab === 'students' && (
-        <StudentsTab token={token} institutionId={institutionId} triggerToast={triggerToast} />
+        <StudentsTab token={token} institutionId={institutionId} triggerToast={triggerToast}
+          onCountChange={n => setLiveCounts(prev => ({ ...prev, students: n }))} />
+      )}
+      {tab === 'drivers' && (
+        <DriversTab token={token} institutionId={institutionId} triggerToast={triggerToast}
+          onCountChange={n => setLiveCounts(prev => ({ ...prev, drivers: n }))} />
       )}
       {tab === 'location' && (
         <LocationTab
@@ -675,7 +844,6 @@ const InstitutionAdminDashboard = ({ setCurrentView }) => {
           triggerToast={triggerToast}
           onSaved={(updated) => {
             setInst(updated);
-            // Refresh campus coords in AppContext so all maps update immediately
             fetchInstitutionCampus(currentUser);
           }}
         />

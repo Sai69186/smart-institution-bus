@@ -38,7 +38,7 @@ router.post('/sos', protect, adminOrDriver, async (req, res) => {
 
     await createNotification({
       institutionId:  emergency.institutionId,
-      recipientRole:  'admin',
+      recipientRole:  'admin_roles',
       message:        `🚨 SOS: ${emergency.busNumber} — ${reason} (Driver: ${req.user.name})`,
       type:           'danger',
       relatedBus:     emergency.busNumber,
@@ -78,14 +78,20 @@ router.post('/sos', protect, adminOrDriver, async (req, res) => {
     res.status(201).json({ message: 'SOS dispatched.', emergency });
 
     // Broadcast emergency to all institution clients immediately
+    // Broadcast SOS to admin room + driver room only.
+    // Students already received a personal notification above.
+    // This prevents students from being alarmed by SOS events on unrelated buses.
     if (io && emergency.institutionId) {
-      io.to(`institution:${emergency.institutionId}`).emit('emergency:sos', {
+      const instId  = emergency.institutionId.toString();
+      const payload = {
         _id:       emergency._id,
         busNumber: emergency.busNumber,
         reason:    emergency.reason,
         status:    'Active',
         createdAt: emergency.createdAt,
-      });
+      };
+      io.to(`role:admin:${instId}`).emit('emergency:sos', payload);
+      io.to(`role:driver:${instId}`).emit('emergency:sos', payload);
     }
   } catch (err) {
     res.status(500).json({ message: err.message });

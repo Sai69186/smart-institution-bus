@@ -1,8 +1,9 @@
-import React, { useState, useContext, useEffect } from 'react';
+import React, { useState, useContext, useEffect, useCallback } from 'react';
 import { AppContext } from '../context/AppContext';
 import {
   ShieldCheck, Lock, Mail, ArrowRight, Compass,
-  UserPlus, LogIn, User, Phone, Eye, EyeOff, Loader, Bus
+  UserPlus, LogIn, User, Phone, Eye, EyeOff, Loader, Bus,
+  RefreshCw, MapPin, Building2,
 } from 'lucide-react';
 import { BOARDING_STOPS, DEPT_OPTIONS, YEAR_OPTIONS } from '../utils/studentHelpers';
 import campusBusHero from '../assets/campus_bus_hero.png';
@@ -14,8 +15,13 @@ const AuthView = ({ setCurrentView }) => {
   const [tab, setTab] = useState('login');
 
   // ── INSTITUTION state (for signup) ──
-  const [institutions,       setInstitutions]       = useState([]);
+  const [institutions,        setInstitutions]        = useState([]);
+  const [institutionsLoading, setInstitutionsLoading] = useState(false);
+  const [institutionsError,   setInstitutionsError]   = useState(false);
   const [signupInstitutionId, setSignupInstitutionId] = useState('');
+
+  // Derived: the selected institution's full record (for the preview card)
+  const selectedInstitution = institutions.find(i => i._id === signupInstitutionId) || null;
 
   // ── LOGIN state ──
   const [loginEmail,    setLoginEmail]    = useState('');
@@ -43,13 +49,21 @@ const AuthView = ({ setCurrentView }) => {
   // Fetch live boarding stops from DB when signup tab is shown
   useEffect(() => { fetchBoardingStops(); }, []);
 
-  // Fetch institutions list for signup dropdown
-  useEffect(() => {
-    fetchPublicInstitutions().then(list => {
-      setInstitutions(list);
-      if (list.length === 1) setSignupInstitutionId(list[0]._id); // auto-select if only one
-    });
-  }, []);
+  // ── Institutions: load with loading/error state + retry ───────────────────
+  const loadInstitutions = useCallback(() => {
+    setInstitutionsLoading(true);
+    setInstitutionsError(false);
+    fetchPublicInstitutions()
+      .then(list => {
+        setInstitutions(list);
+        setInstitutionsError(list.length === 0);
+        if (list.length === 1) setSignupInstitutionId(list[0]._id);
+      })
+      .catch(() => setInstitutionsError(true))
+      .finally(() => setInstitutionsLoading(false));
+  }, [fetchPublicInstitutions]);
+
+  useEffect(() => { loadInstitutions(); }, [loadInstitutions]);
 
   // Merge DB stops with static fallback — deduplicated to prevent duplicate keys
   const availableStops = [...new Set(boardingStopsFromDB.length > 0 ? boardingStopsFromDB : BOARDING_STOPS)];
@@ -479,19 +493,67 @@ const AuthView = ({ setCurrentView }) => {
 
                 <div className="form-group">
                   <label className="form-label">Institution *</label>
-                  <select className="form-input" value={signupInstitutionId}
-                    onChange={e => setSignupInstitutionId(e.target.value)}>
-                    <option value="">— Select your institution —</option>
-                    {institutions.map(inst => (
-                      <option key={inst._id} value={inst._id}>
-                        {inst.name}{inst.city ? ` · ${inst.city}` : ''}
-                      </option>
-                    ))}
-                  </select>
-                  {institutions.length === 0 && (
-                    <div style={{ fontSize: '0.7rem', color: 'var(--amber)', marginTop: 4 }}>
-                      ⚠ No institutions found. Contact your administrator.
+
+                  {/* Loading state */}
+                  {institutionsLoading ? (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 11, background: 'var(--bg-tertiary)', border: '1px solid var(--card-border)', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                      <RefreshCw size={14} className="animate-spin" style={{ opacity: 0.5 }} />
+                      Loading institutions…
                     </div>
+                  ) : (
+                    <>
+                      <select className="form-input" value={signupInstitutionId}
+                        onChange={e => setSignupInstitutionId(e.target.value)}>
+                        <option value="">— Select your institution —</option>
+                        {institutions.map(inst => (
+                          <option key={inst._id} value={inst._id}>
+                            {inst.name}{inst.city ? ` · ${inst.city}` : ''}
+                          </option>
+                        ))}
+                      </select>
+
+                      {/* Error / empty state with retry */}
+                      {institutionsError && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                          <span style={{ fontSize: '0.72rem', color: 'var(--amber)' }}>
+                            ⚠ No institutions found.
+                          </span>
+                          <button type="button"
+                            onClick={loadInstitutions}
+                            style={{ fontSize: '0.7rem', color: 'var(--primary)', background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4, padding: 0 }}>
+                            <RefreshCw size={11} /> Retry
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Institution preview card — shown after selection */}
+                      {selectedInstitution && (
+                        <div style={{
+                          marginTop: 8, padding: '10px 14px', borderRadius: 10,
+                          background: 'rgba(99,102,241,0.07)',
+                          border: '1px solid rgba(99,102,241,0.2)',
+                          display: 'flex', gap: 10, alignItems: 'flex-start',
+                        }}>
+                          <Building2 size={16} style={{ color: 'var(--violet)', flexShrink: 0, marginTop: 2 }} />
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--violet)' }}>
+                              {selectedInstitution.name}
+                            </div>
+                            {selectedInstitution.city && (
+                              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: 2, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                <MapPin size={10} /> {selectedInstitution.city}
+                                {selectedInstitution.state ? `, ${selectedInstitution.state}` : ''}
+                              </div>
+                            )}
+                            {selectedInstitution.contactEmail && (
+                              <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: 2 }}>
+                                ✉ {selectedInstitution.contactEmail}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
 

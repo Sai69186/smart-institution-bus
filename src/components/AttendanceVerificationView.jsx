@@ -2,7 +2,7 @@ import React, { useContext, useState, useEffect, useCallback } from 'react';
 import { AppContext } from '../context/AppContext';
 import { QrCode, CreditCard, Scan, CheckCircle, Clock, Search, RefreshCw } from 'lucide-react';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { API_URL as API } from '../utils/config';
 
 const AttendanceVerificationView = () => {
   const { boardStudent, currentUser, triggerToast } = useContext(AppContext);

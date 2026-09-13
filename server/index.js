@@ -92,16 +92,39 @@ const gpsLimiter = rateLimit({
 const io = new Server(server, {
   cors: { origin: allowedOrigins, methods: ['GET', 'POST'], credentials: true },
   transports: ['websocket', 'polling'],
+  // Tune ping so stale sockets are detected within ~30s
+  pingInterval: 10000,
+  pingTimeout:  20000,
 });
 
 // Attach io to app so routes can emit events
 app.set('io', io);
 
 io.on('connection', (socket) => {
-  // Client joins an institution room so broadcasts are scoped per tenant
+  // 1. Client joins institution room (GPS updates, SOS broadcast to admins+drivers)
   socket.on('join_institution', (institutionId) => {
     if (institutionId) {
       socket.join(`institution:${institutionId}`);
+    }
+  });
+
+  // 2. Client joins personal room for targeted personal notifications
+  socket.on('join_user', (userId) => {
+    if (userId) {
+      socket.join(`user:${userId}`);
+    }
+  });
+
+  // 3. Client joins role room for role-scoped notification broadcasts
+  //    Called with { role, institutionId } after login.
+  //    Rooms created: role:student:{instId} / role:driver:{instId} / role:admin:{instId}
+  socket.on('join_role', ({ role, institutionId }) => {
+    if (!role || !institutionId) return;
+    // Map institution_admin → admin room so both admin types receive fleet alerts
+    const roomRole = (role === 'institution_admin' || role === 'admin') ? 'admin' : role;
+    // Only create role rooms for the three primary roles
+    if (['student', 'driver', 'admin'].includes(roomRole)) {
+      socket.join(`role:${roomRole}:${institutionId}`);
     }
   });
 
@@ -128,6 +151,42 @@ app.use('/api/geocode',        apiLimiter,  require('./routes/geocode'));
 // This export lets buses.js use it without a circular require
 app.set('gpsLimiter', gpsLimiter);
 
+// ── GPS Staleness Cron ────────────────────────────────────────────────────────
+// Every 60 s: find buses that haven't sent GPS in >5 min and were "On Route" or
+// "Delayed". Flip them to "Standby" and broadcast a socket event so the
+// student portal shows "GPS Offline" immediately without needing a page refresh.
+const Bus = require('./models/Bus');
+const GPS_STALE_MS  = 5  * 60 * 1000;   // 5 minutes
+const GPS_CRON_MS   = 60 * 1000;         // check every 60 s
+
+setInterval(async () => {
+  try {
+    const staleThreshold = new Date(Date.now() - GPS_STALE_MS);
+    const staleBuses = await Bus.find({
+      status:        { $in: ['On Route', 'Delayed'] },
+      gpsUpdatedAt:  { $lt: staleThreshold },
+    }).select('_id busNumber institutionId status');
+
+    for (const bus of staleBuses) {
+      await Bus.findByIdAndUpdate(bus._id, {
+        $set: { status: 'Standby', speed: 0 },
+      });
+      if (io && bus.institutionId) {
+        io.to(`institution:${bus.institutionId}`).emit('bus:gps_stale', {
+          busNumber:    bus.busNumber,
+          status:       'Standby',
+          staleAt:      staleThreshold.toISOString(),
+        });
+      }
+    }
+    if (staleBuses.length > 0) {
+      console.log(`[GPS-cron] Marked ${staleBuses.length} bus(es) Standby (GPS stale >${GPS_STALE_MS/60000}m)`);
+    }
+  } catch (err) {
+    console.error('[GPS-cron] Error:', err.message);
+  }
+}, GPS_CRON_MS);
+
 // ── Health check ─────────────────────────────────────────────────────────────
 // Used by load balancers (Render, Railway, etc.) and uptime monitors.
 // Returns 200 when healthy, 503 when DB is disconnected.
@@ -147,10 +206,39 @@ app.get('/health', (_req, res) => {
   });
 });
 
-// Keep root path for backwards compat
-app.get('/', (_req, res) => {
-  res.json({ message: 'Campus Transit API is running.', version: '4.0-realtime' });
-});
+// ── Serve React frontend (production only) ───────────────────────────────────
+// In production the React app is built into ../dist (one level up from server/).
+// Every non-API, non-socket request falls through to index.html so React Router
+// handles client-side navigation correctly.
+const path = require('path');
+const DIST_DIR = path.join(__dirname, '..', 'dist');
+
+if (process.env.NODE_ENV === 'production') {
+  const fs = require('fs');
+  if (fs.existsSync(DIST_DIR)) {
+    // Serve static assets (JS, CSS, images, etc.)
+    app.use(express.static(DIST_DIR, { maxAge: '1y', immutable: true }));
+
+    // SPA fallback — all unmatched routes return index.html
+    // Must come AFTER all /api/* routes so API routes are not intercepted
+    app.get('*', (req, res) => {
+      res.sendFile(path.join(DIST_DIR, 'index.html'));
+    });
+
+    console.log(`📦 Serving React app from ${DIST_DIR}`);
+  } else {
+    console.warn(`⚠ dist/ not found at ${DIST_DIR} — frontend not served. Run "npm run build" first.`);
+    // Still keep root alive so health checks pass
+    app.get('/', (_req, res) => {
+      res.json({ message: 'Campus Transit API is running (no frontend build found).', version: '4.0-realtime' });
+    });
+  }
+} else {
+  // Development: Vite dev server runs separately on port 5173
+  app.get('/', (_req, res) => {
+    res.json({ message: 'Campus Transit API is running.', version: '4.0-realtime' });
+  });
+}
 
 // ── Global error handler — must be last, after all routes ─────────────────────
 // Catches any error passed via next(err) or thrown in async routes.

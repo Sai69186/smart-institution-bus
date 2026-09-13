@@ -8,16 +8,68 @@ const { validateBody }       = require('../utils/validate');
 
 const router = express.Router();
 
-// ── In-memory OTP store — { email: { code, expiresAt } } ─────────────────────
-// Keyed by lowercased email. Codes expire after 5 minutes.
-// For production scale, replace with Redis.
+// ── Lightweight TTL-aware OTP store ──────────────────────────────────────────
+// Stores { code, expiresAt } keyed by lowercased email.
+// An in-memory Map is fine for a single-process server.
+// For a multi-instance / Redis deployment, replace with ioredis.
 const otpStore = new Map();
+
+// Purge expired entries every 10 minutes so memory doesn't grow unbounded
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, val] of otpStore) {
+    if (val.expiresAt < now) otpStore.delete(key);
+  }
+}, 10 * 60 * 1000);
 
 const generateOTP = () => String(Math.floor(100000 + Math.random() * 900000));
 
-// ── POST /api/auth/request_otp — generate and "send" a 6-digit OTP ───────────
-// In production wire this to an email/SMS provider.
-// For now the code is returned in the response (dev/demo mode).
+// ── Nodemailer transporter ────────────────────────────────────────────────────
+// In development, if SMTP_HOST is not set, falls back to console logging.
+// In production set: SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM
+let transporter = null;
+try {
+  const nodemailer = require('nodemailer');
+  if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) {
+    transporter = nodemailer.createTransport({
+      host:   process.env.SMTP_HOST,
+      port:   parseInt(process.env.SMTP_PORT || '587'),
+      secure: process.env.SMTP_PORT === '465',
+      auth:   { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+    });
+    transporter.verify().catch(err => {
+      console.warn('[OTP-mail] SMTP verify failed:', err.message, '— falling back to console');
+      transporter = null;
+    });
+  } else {
+    console.warn('[OTP-mail] SMTP not configured — OTPs will be logged to console only');
+  }
+} catch {
+  console.warn('[OTP-mail] nodemailer not available — OTPs will be logged to console only');
+}
+
+const sendOTPEmail = async (email, code) => {
+  if (transporter) {
+    try {
+      await transporter.sendMail({
+        from:    process.env.SMTP_FROM || `"Campus Transit" <${process.env.SMTP_USER}>`,
+        to:      email,
+        subject: 'Your Campus Transit login code',
+        text:    `Your one-time login code is: ${code}\n\nThis code expires in 5 minutes. Do not share it with anyone.`,
+        html:    `<p>Your one-time login code is:</p>
+                  <h1 style="letter-spacing:6px;color:#06b6d4">${code}</h1>
+                  <p style="color:#666">This code expires in 5 minutes. Do not share it with anyone.</p>`,
+      });
+      return;
+    } catch (err) {
+      console.error('[OTP-mail] Send failed:', err.message);
+    }
+  }
+  // Fallback — always logs in dev; also logs when SMTP fails so OTP is not lost
+  console.log(`[OTP] ${email} → ${code} (expires in 5 min)`);
+};
+
+// ── POST /api/auth/request_otp ────────────────────────────────────────────────
 router.post('/request_otp', async (req, res) => {
   try {
     const { email } = req.body;
@@ -28,15 +80,14 @@ router.post('/request_otp', async (req, res) => {
     if (!user) return res.json({ message: 'If that email exists, an OTP has been sent.' });
 
     const code      = generateOTP();
-    const expiresAt = Date.now() + 5 * 60 * 1000; // 5 minutes
+    const expiresAt = Date.now() + 5 * 60 * 1000;
     otpStore.set(email.toLowerCase(), { code, expiresAt });
 
-    // TODO: replace console.log with real email/SMS delivery
-    console.log(`[OTP] ${email} → ${code} (expires in 5 min)`);
+    await sendOTPEmail(email, code);
 
     res.json({
       message: 'OTP sent to your registered email.',
-      // Remove the line below in production — only for demo
+      // Only expose code in non-production to support demo/testing
       devCode: process.env.NODE_ENV === 'production' ? undefined : code,
     });
   } catch (err) {
@@ -96,8 +147,20 @@ router.post('/register', validateBody(({ name, email, password, phone }) => [
     if (!name || !email || !password)
       return res.status(400).json({ message: 'Name, email and password are required.' });
 
-    // Prevent self-registration as super_admin or institution_admin
-    const safeRole = ['admin', 'student', 'driver'].includes(role) ? role : 'student';
+    // Only student and driver can self-register.
+    // 'admin' / 'institution_admin' / 'super_admin' must be created by a higher-privilege user.
+    const safeRole = ['student', 'driver'].includes(role) ? role : 'student';
+
+    // Both students and drivers must belong to an active institution
+    if (!institutionId)
+      return res.status(400).json({ message: 'Please select your institution.' });
+
+    const Institution = require('../models/Institution');
+    const institution = await Institution.findById(institutionId).select('status name');
+    if (!institution)
+      return res.status(400).json({ message: 'Institution not found. Please select a valid institution.' });
+    if (institution.status !== 'active')
+      return res.status(400).json({ message: `"${institution.name}" is not currently accepting registrations.` });
 
     const existing = await User.findOne({ email: email.toLowerCase() });
     if (existing)
@@ -114,8 +177,8 @@ router.post('/register', validateBody(({ name, email, password, phone }) => [
 
     // ── Auto-create Student transit profile when role is student ──────────────
     if (user.role === 'student') {
+      // institutionId already validated above — this is a safety fallback only
       if (!institutionId) {
-        // Roll back user creation and tell the client clearly
         await User.findByIdAndDelete(user._id);
         return res.status(400).json({ message: 'Institution is required for student registration.' });
       }

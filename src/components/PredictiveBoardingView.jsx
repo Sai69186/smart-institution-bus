@@ -1,13 +1,34 @@
 import React, { useContext, useState, useMemo, useEffect } from 'react';
 import { AppContext, getMyStudent, calcStopETAs } from '../context/AppContext';
-import { Brain, Layers, Sliders, Clock, MapPin, Cloud, Calendar, RefreshCw } from 'lucide-react';
+import {
+  Brain, Layers, Sliders, Clock, MapPin, Cloud, Calendar,
+  RefreshCw, TrendingUp, AlertTriangle,
+} from 'lucide-react';
 import { weatherDelayMins, minsToTime, getPredictedBoardingTime } from '../utils/studentHelpers';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+import { API_URL as API } from '../utils/config';
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+// Formats a confidence interval string, e.g. "±1.2 min  [08:14 – 08:18]"
+const formatCI = (pred_mins, ci_low, ci_high) => {
+  if (ci_low == null || ci_high == null) return null;
+  const margin = ((ci_high - ci_low) / 2).toFixed(1);
+  return `±${margin} min`;
+};
+
+// Derives confidence colour from margin size
+const ciColor = (pred_mins, ci_low, ci_high) => {
+  if (ci_low == null) return 'var(--text-muted)';
+  const margin = (ci_high - ci_low) / 2;
+  if (margin <= 1.5) return 'var(--emerald)';
+  if (margin <= 3.0) return 'var(--amber)';
+  return 'var(--rose)';
+};
 
 const PredictiveBoardingView = ({ studentOnly = false }) => {
   const {
-    students, weather, setWeather, weatherSource, academicPeriod, setAcademicPeriod,
+    students, weather, weatherSource, weatherTomorrow,
+    academicPeriod, updateAcademicPeriod, academicPeriodUpdatedBy,
     triggerToast, currentUser, buses, predictBoarding, fetchAIModelStats,
     fetchPredictionAdjustment,
   } = useContext(AppContext);
@@ -16,22 +37,23 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
   const [dayOfWeek,   setDayOfWeek]   = useState(
     new Date().toLocaleDateString('en-US', { weekday: 'long' })
   );
+  const [trafficLevel, setTrafficLevel] = useState('Medium');
   const [predictions,  setPredictions]  = useState({});
   const [adjustments,  setAdjustments]  = useState({});
   const [loading,      setLoading]      = useState(false);
 
-  // Admin mode: fetch all students from DB (context students array is empty for admin)
-  const [dbStudents,     setDbStudents]     = useState([]);
+  // Admin mode: fetch all students from DB
+  const [dbStudents,      setDbStudents]      = useState([]);
   const [studentsLoading, setStudentsLoading] = useState(false);
 
   useEffect(() => {
-    if (studentOnly) return; // student gets their profile from context
+    if (studentOnly) return;
     const fetchStudents = async () => {
       if (!currentUser?.token) return;
       setStudentsLoading(true);
       try {
-        const res  = await fetch(`${API}/students`, {
-          headers: { Authorization: `Bearer ${currentUser.token}` }
+        const res = await fetch(`${API}/students`, {
+          headers: { Authorization: `Bearer ${currentUser.token}` },
         });
         if (res.ok) setDbStudents(await res.json());
       } catch { /* keep empty */ }
@@ -40,15 +62,14 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
     fetchStudents();
   }, [currentUser?.token, studentOnly]);
 
-  // Real model stats from Python service; fallback to hardcoded values
+  // ── Real model stats from Python service ──────────────────────────────────
   const [modelStats, setModelStats] = useState({
-    'XGBoost':           { accuracy: '96.4%', mae: '0.72 mins', trainingTime: '5.7s'  },
-    'LSTM':              { accuracy: '91.0%', mae: '1.8 mins',  trainingTime: '—'     },
-    'Random Forest':     { accuracy: '96.3%', mae: '0.74 mins', trainingTime: '27s'   },
-    'Gradient Boosting': { accuracy: '96.4%', mae: '0.72 mins', trainingTime: '18.9s' },
+    'XGBoost':           { accuracy: '96.4%', mae: '0.72 mins', trainingTime: '5.7s',  r2: null },
+    'LSTM':              { accuracy: '91.0%', mae: '1.8 mins',  trainingTime: '—',      r2: null },
+    'Random Forest':     { accuracy: '96.3%', mae: '0.74 mins', trainingTime: '27s',    r2: null },
+    'Gradient Boosting': { accuracy: '96.4%', mae: '0.72 mins', trainingTime: '18.9s',  r2: null },
   });
 
-  // Load real model stats once on mount
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -59,7 +80,8 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
         map[s.model] = {
           accuracy:     `${s.accuracy}%`,
           mae:          `${s.mae} mins`,
-          trainingTime: `${s.train_time_s}s`,
+          trainingTime: `${s.train_time_s ?? '—'}s`,
+          r2:           s.r2 ?? null,
         };
       });
       setModelStats(prev => ({ ...prev, ...map }));
@@ -69,7 +91,6 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
 
   const myStudent = studentOnly ? getMyStudent(students, currentUser) : null;
 
-  // Admin mode uses DB students; student mode uses context students (own profile)
   const visibleStudents = studentOnly && myStudent
     ? [myStudent]
     : studentOnly
@@ -80,58 +101,128 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
   const myBus = myStudent ? buses.find(b => b.number === myStudent.assignedBus) : null;
   const stopETAs = useMemo(() => {
     if (!myBus) return {};
-    // Use real GPS lat/lng + named stop sequence (not canvas coords)
     if (myBus.gpsLat && myBus.gpsLng && myBus.stopSequence?.length) {
-      return calcStopETAs(myBus.gpsLat, myBus.gpsLng, myBus.stopSequence, myBus.speed > 0 ? myBus.speed : 30);
+      return calcStopETAs(
+        myBus.gpsLat, myBus.gpsLng, myBus.stopSequence,
+        myBus.speed > 0 ? myBus.speed : 30,
+      );
     }
     return {};
   }, [myBus?.gpsLat, myBus?.gpsLng, myBus?.stopSequence, myBus?.speed]);
 
-  const myStop  = myStudent?.boardingStop || myStudent?.pickupPoint;
+  const myStop    = myStudent?.boardingStop || myStudent?.pickupPoint;
   const rawGpsEta = myStop !== undefined && stopETAs[myStop] !== undefined ? stopETAs[myStop] : null;
-  const gpsEta  = rawGpsEta !== null
-    ? rawGpsEta + weatherDelayMins(weather) + (adjustments[myStop] || 0)
+  const gpsEta    = rawGpsEta !== null
+    ? rawGpsEta + weatherDelayMins(weather) + (adjustments[myStop]?.adjustmentMins || 0)
     : null;
 
-  // ── Run predictions for all visible students ──────────────────────────────
+  // ── Live clock — ticks every second so ETA countdown stays accurate ──────
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  // ── Derive the best live ETA for the student's stop ────────────────────────
+  // Priority: GPS stop-ETA (haversine from live position) → AI prediction → null
+  // Then add: weather delay + historical bias correction
+  // If driver has reported a delay (bus.status === 'Delayed' or bus.eta is elevated),
+  // that is already reflected in bus.eta from the socket update — no extra work needed.
+  const weatherDelay  = weatherDelayMins(weather);
+  const histAdj       = adjustments[myStop]?.adjustmentMins || 0;
+
+  // The best raw ETA in minutes from now (before weather/adj)
+  const rawLiveEta = rawGpsEta !== null
+    ? rawGpsEta                                     // haversine from live GPS
+    : null;
+
+  // Final ETA with all corrections applied
+  const liveEtaMins = rawLiveEta !== null
+    ? Math.max(0, rawLiveEta + weatherDelay + histAdj)
+    : null;
+
+  // Wall-clock arrival = now + liveEtaMins (recalculated whenever nowMs ticks)
+  const arrivalTime = liveEtaMins !== null
+    ? (() => {
+        const d = new Date(nowMs + liveEtaMins * 60_000);
+        const h = d.getHours(), m = d.getMinutes();
+        const ampm = h >= 12 ? 'PM' : 'AM';
+        const hh   = h % 12 || 12;
+        return `${hh}:${String(m).padStart(2, '0')} ${ampm}`;
+      })()
+    : null;
+
+  // Is the bus currently marked as delayed?
+  const busIsDelayed  = myBus?.status === 'Delayed';
+  // Extra delay minutes on top of base ETA (bus.eta vs stopETAs difference)
+  // We surface this purely from the bus status for the badge label
+  const delayBadge    = busIsDelayed ? '⚠ Delayed' : null;
+
+  // ── Run predictions ────────────────────────────────────────────────────────
   const runPredictions = async () => {
     setLoading(true);
     const newPreds = {};
     const newAdj   = {};
+    const now      = new Date();
+    const hourOfDay = now.getHours();
 
-    for (const student of visibleStudents) {
-      const stop  = student.boardingStop || student.pickupPoint;
-      const myBusForStudent = buses.find(b => b.number === student.assignedBus);
+    // Gather all unique stops to batch-fetch adjustments in parallel
+    const uniqueStops = [...new Set(
+      visibleStudents.map(s => s.boardingStop || s.pickupPoint).filter(Boolean)
+    )];
+    const adjResults = await Promise.allSettled(
+      uniqueStops.map(stop => fetchPredictionAdjustment(stop, { days: 14, weather }))
+    );
+    uniqueStops.forEach((stop, i) => {
+      const r = adjResults[i];
+      newAdj[stop] = r.status === 'fulfilled' ? (r.value || { adjustmentMins: 0, sampleCount: 0 }) : { adjustmentMins: 0, sampleCount: 0 };
+    });
 
-      // Fetch historical adjustment for this stop (current weather)
-      if (stop && !newAdj[stop]) {
-        const adj = await fetchPredictionAdjustment(stop, { days: 14, weather });
-        newAdj[stop] = adj?.adjustmentMins || 0;
+    // Run predictions in parallel (one per student)
+    const predResults = await Promise.allSettled(
+      visibleStudents.map(student => {
+        const stop             = student.boardingStop || student.pickupPoint;
+        const busForStudent    = buses.find(b => b.number === student.assignedBus);
+        const adj              = newAdj[stop]?.adjustmentMins || 0;
+
+        return predictBoarding({
+          model:           activeModel,
+          stop,
+          busNumber:       student.assignedBus,
+          weather,
+          academic_period: academicPeriod,
+          day_of_week:     dayOfWeek,
+          occupancy:       busForStudent?.occupied || 0,
+          // New v4 fields
+          hour_of_day:     hourOfDay,
+          traffic_level:   trafficLevel,
+          historical_adj:  adj,
+        });
+      })
+    );
+
+    visibleStudents.forEach((student, i) => {
+      const r = predResults[i];
+      if (r.status === 'fulfilled' && r.value) {
+        newPreds[student.id || student._id] = r.value;
       }
-
-      // Call AI prediction
-      const result = await predictBoarding({
-        model:           activeModel,
-        stop,
-        busNumber:       student.assignedBus,
-        weather,
-        academic_period: academicPeriod,
-        day_of_week:     dayOfWeek,
-        occupancy:       myBusForStudent?.occupied || 0,
-      });
-      if (result) newPreds[student.id || student._id] = result;
-    }
+    });
 
     setPredictions(newPreds);
     setAdjustments(newAdj);
     setLoading(false);
-    triggerToast(`Predictions computed for ${Object.keys(newPreds).length} students.`, 'success');
+    triggerToast(
+      `Predictions computed for ${Object.keys(newPreds).length} students.`,
+      'success',
+    );
   };
 
   if (studentOnly && !myStudent) {
     return (
       <div className="glass-card" style={{ padding: 48, textAlign: 'center' }}>
-        <p style={{ color: 'var(--text-muted)' }}>No student profile found. Please log in as a student.</p>
+        <p style={{ color: 'var(--text-muted)' }}>
+          No student profile found. Please log in as a student.
+        </p>
       </div>
     );
   }
@@ -141,18 +232,17 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
 
-      {/* ── Admin only: model + environment controls ── */}
+      {/* ── Admin controls ── */}
       {!studentOnly && (
         <div className="grid-responsive">
 
           {/* Model selection */}
           <div className="glass-card">
             <h3 className="glass-card-title">
-              <Layers size={18} />
-              <span>AI Prediction Engine</span>
+              <Layers size={18} /><span>AI Prediction Engine</span>
             </h3>
             <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '16px' }}>
-              Choose algorithmic model to run regressors
+              Choose algorithmic model
             </p>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
               {['XGBoost', 'LSTM', 'Random Forest', 'Gradient Boosting'].map(model => (
@@ -175,11 +265,19 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
                 <span className="detail-value" style={{ color: 'var(--emerald)' }}>{currentStats.accuracy}</span>
               </div>
               <div className="detail-row" style={{ fontSize: '0.75rem' }}>
-                <span className="detail-label">Mean Absolute Error (MAE)</span>
+                <span className="detail-label">MAE</span>
                 <span className="detail-value">{currentStats.mae}</span>
               </div>
+              {currentStats.r2 != null && (
+                <div className="detail-row" style={{ fontSize: '0.75rem' }}>
+                  <span className="detail-label">R²</span>
+                  <span className="detail-value" style={{ color: 'var(--cyan)' }}>
+                    {currentStats.r2.toFixed(3)}
+                  </span>
+                </div>
+              )}
               <div className="detail-row" style={{ fontSize: '0.75rem' }}>
-                <span className="detail-label">Model Retraining Cost</span>
+                <span className="detail-label">Train Cost</span>
                 <span className="detail-value">{currentStats.trainingTime}</span>
               </div>
             </div>
@@ -188,45 +286,68 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
           {/* Environment parameters */}
           <div className="glass-card">
             <h3 className="glass-card-title">
-              <Sliders size={18} />
-              <span>AI Environment Parameters</span>
+              <Sliders size={18} /><span>AI Environment Parameters</span>
             </h3>
             <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '16px' }}>
-              Adjust input vectors for prediction modeling
+              Input vectors for prediction modelling
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div className="form-group">
                 <label className="form-label">Weather Condition</label>
-                {['admin','institution_admin','super_admin'].includes(currentUser?.role) ? (
-                  <select className="form-input" value={weather} onChange={e => setWeather(e.target.value)}>
-                    <option value="Sunny">Sunny (Dry pavement)</option>
-                    <option value="Rainy">Rainy (Slower speeds, high delay)</option>
-                    <option value="Foggy">Foggy (Reduced visibility, low speed)</option>
+                {/* Weather is always auto-detected — read-only for all roles */}
+                <div style={{ padding: '10px 14px', borderRadius: 11, background: 'var(--bg-tertiary)', border: '1px solid var(--card-border)', display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <span style={{ fontSize: '1.1rem' }}>
+                    {weather === 'Sunny' ? '☀️' : weather === 'Rainy' ? '🌧️' : '🌫️'}
+                  </span>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>{weather}</div>
+                    {weatherTomorrow && weatherTomorrow !== weather && (
+                      <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', marginTop: 1 }}>
+                        Tomorrow: {weatherTomorrow === 'Sunny' ? '☀️' : weatherTomorrow === 'Rainy' ? '🌧️' : '🌫️'} {weatherTomorrow}
+                      </div>
+                    )}
+                    <div style={{ fontSize: '0.62rem', color: 'var(--emerald)', marginTop: 1 }}>
+                      {weatherSource === 'campus' || weatherSource === 'gps'
+                        ? '📡 Auto-detected from location'
+                        : '⏳ Detecting from campus location…'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Traffic Level</label>
+                <select className="form-input" value={trafficLevel} onChange={e => setTrafficLevel(e.target.value)}>
+                  <option value="Low">Low (free-flow)</option>
+                  <option value="Medium">Medium (normal)</option>
+                  <option value="High">High (congested)</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Academic Calendar</label>
+                {currentUser?.role === 'institution_admin' ? (
+                  // Only institution_admin can change it
+                  <select className="form-input" value={academicPeriod}
+                    onChange={e => updateAcademicPeriod(e.target.value)}>
+                    <option value="Regular Semester">Regular Semester</option>
+                    <option value="Exam Week">Exam Week (peak early)</option>
+                    <option value="Holidays">Holidays (low demand)</option>
                   </select>
                 ) : (
+                  // All other roles see read-only display
                   <div style={{ padding: '10px 14px', borderRadius: 11, background: 'var(--bg-tertiary)', border: '1px solid var(--card-border)', display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ fontSize: '1.1rem' }}>
-                      {weather === 'Sunny' ? '☀️' : weather === 'Rainy' ? '🌧️' : '🌫️'}
-                    </span>
+                    <span style={{ fontSize: '1.1rem' }}>📅</span>
                     <div>
-                      <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>{weather}</div>
-                      <div style={{ fontSize: '0.65rem', color: weatherSource === 'gps' ? 'var(--emerald)' : 'var(--text-muted)' }}>
-                        {weatherSource === 'gps' ? '📡 Auto-detected from GPS location' : '⏳ Updates when GPS is active'}
+                      <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>{academicPeriod}</div>
+                      <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', marginTop: 1 }}>
+                        Controlled by institution administrator
+                        {academicPeriodUpdatedBy ? ` · set by ${academicPeriodUpdatedBy}` : ''}
                       </div>
                     </div>
                   </div>
                 )}
               </div>
               <div className="form-group">
-                <label className="form-label">Academic Calendar Context</label>
-                <select className="form-input" value={academicPeriod} onChange={e => setAcademicPeriod(e.target.value)}>
-                  <option value="Regular Semester">Regular Semester (Standard demand)</option>
-                  <option value="Exam Week">Exam Week (Peak early boarding)</option>
-                  <option value="Holidays">Holidays (Low demand, schedule shifts)</option>
-                </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label">Day of Week Vector</label>
+                <label className="form-label">Day of Week</label>
                 <select className="form-input" value={dayOfWeek} onChange={e => setDayOfWeek(e.target.value)}>
                   {['Monday','Tuesday','Wednesday','Thursday','Friday'].map(d => (
                     <option key={d} value={d}>{d}</option>
@@ -238,16 +359,19 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
         </div>
       )}
 
-      {/* ── Student only: info banner + ETA cards ── */}
+      {/* ── Student-only view ── */}
       {studentOnly && myStudent && (
         <>
           <div className="glass-card" style={{
             padding: '16px 20px',
-            background: 'linear-gradient(135deg, rgba(6,182,212,0.08) 0%, rgba(99,102,241,0.05) 100%)',
+            background: 'linear-gradient(135deg,rgba(6,182,212,0.08) 0%,rgba(99,102,241,0.05) 100%)',
             borderLeft: '4px solid var(--cyan)',
-            display: 'flex', alignItems: 'center', gap: 14
+            display: 'flex', alignItems: 'center', gap: 14,
           }}>
-            <div style={{ width: 40, height: 40, borderRadius: 12, background: 'var(--cyan-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <div style={{
+              width: 40, height: 40, borderRadius: 12, background: 'var(--cyan-soft)',
+              display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+            }}>
               <Brain size={22} style={{ color: 'var(--cyan)' }} className="animate-pulse" />
             </div>
             <div>
@@ -260,39 +384,165 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
             </div>
           </div>
 
-          {/* 4 time cards */}
+          {/* 4 ETA cards */}
           {(() => {
             const aiResult = predictions[myStudent.id || myStudent._id];
+            const adj      = adjustments[myStop]?.adjustmentMins || 0;
             const unified  = getPredictedBoardingTime({
-              bus:           myBus,
-              student:       myStudent,
+              bus:            myBus,
+              student:        myStudent,
               weather,
               academicPeriod,
               dayOfWeek,
-              aiEtaTime:     aiResult?.eta_time || null,
-              adjustmentMins: adjustments[myStop] || 0,
+              aiEtaTime:      aiResult?.eta_time || null,
+              adjustmentMins: adj,
               calcStopETAs,
             });
+            const ciStr = aiResult ? formatCI(aiResult.predicted_mins, aiResult.ci_low_mins, aiResult.ci_high_mins) : null;
+            const ciCol = aiResult ? ciColor(aiResult.predicted_mins, aiResult.ci_low_mins, aiResult.ci_high_mins) : 'var(--text-muted)';
+
             return (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
-                {[
-                  { icon: Clock, label: 'Scheduled',   value: myStudent.predBoardingTime,                                                   color: 'var(--text-primary)' },
-                  { icon: Brain, label: 'AI Estimated', value: unified.time,                                                                   color: 'var(--cyan)'         },
-                  { icon: MapPin, label: 'GPS ETA',     value: gpsEta !== null ? `${gpsEta} min · ${minsToTime(gpsEta)}` : 'Calculating…',    color: gpsEta !== null && gpsEta <= 5 ? 'var(--rose)' : 'var(--emerald)' },
-                  { icon: Clock, label: 'Actual',       value: myStudent.actualBoardingTime,                                                  color: 'var(--text-primary)' },
-                ].map((card, i) => (
-                  <div key={i} className="glass-card" style={{ padding: 16, textAlign: 'center', borderTop: `3px solid ${card.color}` }}>
-                    <card.icon size={18} style={{ color: card.color, marginBottom: 8 }} />
-                    <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{card.label}</div>
-                    <div style={{ fontSize: '0.95rem', fontWeight: 800, color: card.color, marginTop: 6 }}>{card.value}</div>
-                    {card.label === 'AI Estimated' && unified.source && (
-                      <div style={{ fontSize: '0.6rem', color: 'var(--text-muted)', marginTop: 2 }}>
-                        source: {unified.source}{adjustments[myStop] ? ` · adj ${adjustments[myStop] > 0 ? '+' : ''}${adjustments[myStop]}m` : ''}
-                      </div>
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}>
+                  {/* Scheduled */}
+                  <div className="glass-card" style={{ padding: 16, textAlign: 'center', borderTop: '3px solid var(--text-primary)' }}>
+                    <Clock size={18} style={{ color: 'var(--text-primary)', marginBottom: 8 }} />
+                    <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Scheduled</div>
+                    <div style={{ fontSize: '1.0rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 6 }}>{myStudent.predBoardingTime}</div>
+                  </div>
+
+                  {/* Live ETA — primary card shown to student */}
+                  <div className="glass-card" style={{
+                    padding: 16, textAlign: 'center',
+                    borderTop: `3px solid ${busIsDelayed ? 'var(--amber)' : liveEtaMins !== null ? 'var(--cyan)' : 'var(--primary)'}`,
+                    gridColumn: liveEtaMins !== null ? 'auto' : 'auto',
+                  }}>
+                    <MapPin size={18} style={{ color: busIsDelayed ? 'var(--amber)' : 'var(--cyan)', marginBottom: 8 }} />
+                    <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                      {busIsDelayed ? 'Delayed ETA' : 'Live ETA'}
+                    </div>
+
+                    {liveEtaMins !== null ? (
+                      <>
+                        {/* Countdown — big */}
+                        <div style={{ fontSize: '1.2rem', fontWeight: 800, color: busIsDelayed ? 'var(--amber)' : liveEtaMins <= 5 ? 'var(--rose)' : 'var(--cyan)', marginTop: 6, lineHeight: 1.1 }}>
+                          {liveEtaMins} min
+                        </div>
+                        {/* Wall-clock arrival — below */}
+                        <div style={{ fontSize: '0.88rem', fontWeight: 700, color: busIsDelayed ? 'var(--amber)' : 'var(--primary)', marginTop: 4 }}>
+                          {arrivalTime}
+                        </div>
+                        {/* Delayed badge */}
+                        {delayBadge && (
+                          <div style={{ marginTop: 5, display: 'inline-block', padding: '2px 8px', borderRadius: 99, background: 'rgba(245,158,11,0.15)', color: 'var(--amber)', fontSize: '0.65rem', fontWeight: 700 }}>
+                            {delayBadge}
+                          </div>
+                        )}
+                        {/* Small: weather + adj breakdown */}
+                        {(weatherDelay > 0 || histAdj !== 0) && (
+                          <div style={{ fontSize: '0.6rem', color: 'var(--text-muted)', marginTop: 4 }}>
+                            {weatherDelay > 0 && `+${weatherDelay}m weather`}
+                            {weatherDelay > 0 && histAdj !== 0 && ' · '}
+                            {histAdj !== 0 && `${histAdj > 0 ? '+' : ''}${histAdj}m hist`}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 6 }}>No GPS signal</div>
                     )}
                   </div>
-                ))}
-              </div>
+
+                  {/* AI Estimated */}
+                  <div className="glass-card" style={{ padding: 16, textAlign: 'center', borderTop: '3px solid var(--primary)' }}>
+                    <Brain size={18} style={{ color: 'var(--primary)', marginBottom: 8 }} />
+                    <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>AI Estimated</div>
+                    {aiResult?.predicted_mins != null ? (
+                      <>
+                        {/* Countdown */}
+                        <div style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--primary)', marginTop: 6, lineHeight: 1.1 }}>
+                          {aiResult.predicted_mins} min
+                        </div>
+                        {/* Wall-clock */}
+                        <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--cyan)', marginTop: 4 }}>
+                          {aiResult.eta_time}
+                        </div>
+                        {/* CI */}
+                        <div style={{ fontSize: '0.6rem', color: ciStr ? ciCol : 'var(--text-muted)', marginTop: 3 }}>
+                          {ciStr ? `${ciStr} confidence` : unified.source}
+                        </div>
+                      </>
+                    ) : (
+                      <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: 6 }}>Run prediction</div>
+                    )}
+                  </div>
+
+                  {/* Actual */}
+                  <div className="glass-card" style={{ padding: 16, textAlign: 'center', borderTop: '3px solid var(--text-primary)' }}>
+                    <Clock size={18} style={{ color: 'var(--text-primary)', marginBottom: 8 }} />
+                    <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Actual</div>
+                    <div style={{ fontSize: '1.0rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: 6 }}>{myStudent.actualBoardingTime}</div>
+                  </div>
+                </div>
+                {/* Confidence / arrival window bar */}
+                {(aiResult?.ci_low_mins != null || liveEtaMins !== null) && (
+                  <div className="glass-card" style={{ padding: '12px 16px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                      <TrendingUp size={14} style={{ color: liveEtaMins !== null ? 'var(--cyan)' : ciCol }} />
+                      <span style={{ fontSize: '0.78rem', fontWeight: 700 }}>
+                        {liveEtaMins !== null ? 'Live Arrival Window' : 'AI Prediction Window'}
+                      </span>
+                      {busIsDelayed && (
+                        <span style={{ marginLeft: 4, padding: '1px 8px', borderRadius: 99, background: 'rgba(245,158,11,0.15)', color: 'var(--amber)', fontSize: '0.68rem', fontWeight: 700 }}>
+                          ⚠ Bus Delayed
+                        </span>
+                      )}
+                      {aiResult?.ci_low_mins != null && !liveEtaMins && (
+                        <span style={{ marginLeft: 'auto', fontSize: '0.72rem', color: ciCol, fontWeight: 700 }}>
+                          {formatCI(aiResult.predicted_mins, aiResult.ci_low_mins, aiResult.ci_high_mins)}
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                      {liveEtaMins !== null ? (
+                        <>
+                          Bus arrives in&nbsp;
+                          <strong style={{ color: busIsDelayed ? 'var(--amber)' : 'var(--cyan)' }}>
+                            {liveEtaMins} min
+                          </strong>
+                          &nbsp;·&nbsp;
+                          <strong style={{ color: busIsDelayed ? 'var(--amber)' : 'var(--primary)' }}>
+                            {arrivalTime}
+                          </strong>
+                          {weatherDelay > 0 && (
+                            <span style={{ color: 'var(--amber)', marginLeft: 6 }}>
+                              · +{weatherDelay}m weather
+                            </span>
+                          )}
+                          {histAdj !== 0 && (
+                            <span style={{ color: 'var(--cyan)', marginLeft: 6 }}>
+                              · {histAdj > 0 ? '+' : ''}{histAdj}m hist adj
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          AI window:&nbsp;
+                          <strong>{aiResult.ci_low_mins} – {aiResult.ci_high_mins} min from now</strong>
+                          &nbsp;·&nbsp;
+                          <strong style={{ color: 'var(--cyan)' }}>
+                            {minsToTime(aiResult.ci_low_mins)} – {minsToTime(aiResult.ci_high_mins)}
+                          </strong>
+                          {histAdj !== 0 && (
+                            <span style={{ color: 'var(--cyan)', marginLeft: 6 }}>
+                              · adj {histAdj > 0 ? '+' : ''}{histAdj}m applied
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
             );
           })()}
 
@@ -317,13 +567,36 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
                 <MapPin size={16} style={{ color: 'var(--primary)', marginBottom: 6 }} />
                 <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>Your Stop</div>
                 <div style={{ fontWeight: 700, fontSize: '0.85rem' }}>{myStop || '—'}</div>
-                {adjustments[myStop] !== undefined && adjustments[myStop] !== 0 && (
+                {adjustments[myStop]?.sampleCount > 0 && (
                   <div style={{ fontSize: '0.65rem', color: 'var(--cyan)', marginTop: 2 }}>
-                    Historical adj: {adjustments[myStop] > 0 ? '+' : ''}{adjustments[myStop]} min
+                    Historical adj: {adjustments[myStop].adjustmentMins > 0 ? '+' : ''}
+                    {adjustments[myStop].adjustmentMins} min
+                    &nbsp;({adjustments[myStop].sampleCount} samples)
                   </div>
                 )}
               </div>
             </div>
+            {/* Live bus status row */}
+            {myBus && (
+              <div style={{ marginTop: 12, padding: '8px 12px', borderRadius: 8, background: 'var(--bg-tertiary)', display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.75rem' }}>
+                <span style={{
+                  width: 8, height: 8, borderRadius: '50%', flexShrink: 0,
+                  background: busIsDelayed ? 'var(--amber)' : myBus.status === 'On Route' ? 'var(--emerald)' : myBus.status === 'Emergency' ? 'var(--rose)' : 'var(--text-muted)',
+                }} />
+                <span style={{ fontWeight: 700 }}>{myBus.number}</span>
+                <span style={{ color: busIsDelayed ? 'var(--amber)' : 'var(--text-muted)' }}>
+                  {myBus.status}
+                </span>
+                {myBus.nextStop && (
+                  <span style={{ color: 'var(--text-muted)' }}>· Next: {myBus.nextStop}</span>
+                )}
+                {liveEtaMins !== null && (
+                  <span style={{ marginLeft: 'auto', fontWeight: 700, color: busIsDelayed ? 'var(--amber)' : 'var(--cyan)' }}>
+                    {liveEtaMins} min · {arrivalTime}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </>
       )}
@@ -338,8 +611,12 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
           <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
             <span className="badge badge-info">{activeModel}</span>
             {!studentOnly && (
-              <button className="btn btn-primary" style={{ padding: '6px 14px', fontSize: '0.75rem' }}
-                onClick={runPredictions} disabled={loading}>
+              <button
+                className="btn btn-primary"
+                style={{ padding: '6px 14px', fontSize: '0.75rem' }}
+                onClick={runPredictions}
+                disabled={loading}
+              >
                 <RefreshCw size={12} className={loading ? 'animate-spin' : ''} />
                 {loading ? 'Running…' : 'Run Predictions'}
               </button>
@@ -351,68 +628,125 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
           {studentsLoading ? (
             <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted)' }}>
               <RefreshCw size={22} className="animate-spin" style={{ display: 'block', margin: '0 auto 10px', opacity: 0.4 }} />
-              Loading students...
+              Loading students…
             </div>
           ) : visibleStudents.length === 0 ? (
             <div style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
               {studentOnly ? 'No student profile linked.' : 'No students found. Add students in Student Management first.'}
             </div>
           ) : (
-          <table className="custom-table">
-            <thead>
-              <tr>
-                {!studentOnly && <th>Student ID</th>}
-                <th>Student Name</th>
-                <th>Boarding Point</th>
-                <th>Scheduled</th>
-                <th>AI Estimated</th>
-                <th>Actual</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {visibleStudents.map(s => {
-                const stop     = s.boardingStop || s.pickupPoint;
-                const busFors  = buses.find(b => b.number === s.assignedBus);
-                const aiResult = predictions[s.id || s._id];
-                const unified  = getPredictedBoardingTime({
-                  bus:            busFors,
-                  student:        s,
-                  weather,
-                  academicPeriod,
-                  dayOfWeek,
-                  aiEtaTime:      aiResult?.eta_time || null,
-                  adjustmentMins: adjustments[stop] || 0,
-                  calcStopETAs,
-                });
-                return (
-                  <tr key={s.id || s._id}>
-                    {!studentOnly && <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>{s.id || s.studentId}</td>}
-                    <td style={{ fontWeight: 700 }}>{s.name}</td>
-                    <td>{stop || '—'}</td>
-                    <td>{s.predBoardingTime}</td>
-                    <td style={{ color: 'var(--cyan)', fontWeight: 700 }}>
-                      {unified.time}
-                      {unified.source === 'gps' && <span style={{ fontSize: '0.65rem', color: 'var(--emerald)', marginLeft: 4 }}>📡</span>}
-                      {unified.source === 'ai'  && <span style={{ fontSize: '0.65rem', color: 'var(--primary)', marginLeft: 4 }}>🤖</span>}
-                    </td>
-                    <td>{s.actualBoardingTime}</td>
-                    <td>
-                      <span className={`badge ${
-                        s.attendanceStatus === 'Boarded' ? 'badge-active' :
-                        s.attendanceStatus === 'Waiting' ? 'badge-warning' : 'badge-danger'
-                      }`}>
-                        {s.attendanceStatus}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+            <table className="custom-table">
+              <thead>
+                <tr>
+                  {!studentOnly && <th>Student ID</th>}
+                  <th>Student Name</th>
+                  <th>Boarding Point</th>
+                  <th>Scheduled</th>
+                  <th>AI Estimated</th>
+                  <th>Confidence</th>
+                  <th>Actual</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleStudents.map(s => {
+                  const stop      = s.boardingStop || s.pickupPoint;
+                  const busForS   = buses.find(b => b.number === s.assignedBus);
+                  const aiResult  = predictions[s.id || s._id];
+                  const adj       = adjustments[stop]?.adjustmentMins || 0;
+                  const unified   = getPredictedBoardingTime({
+                    bus:            busForS,
+                    student:        s,
+                    weather,
+                    academicPeriod,
+                    dayOfWeek,
+                    aiEtaTime:      aiResult?.eta_time || null,
+                    adjustmentMins: adj,
+                    calcStopETAs,
+                  });
+                  const ciStr = aiResult ? formatCI(aiResult.predicted_mins, aiResult.ci_low_mins, aiResult.ci_high_mins) : null;
+                  const ciCol = aiResult ? ciColor(aiResult.predicted_mins, aiResult.ci_low_mins, aiResult.ci_high_mins) : 'var(--text-muted)';
+                  const hasAdj = adjustments[stop]?.sampleCount > 0;
+
+                  return (
+                    <tr key={s.id || s._id}>
+                      {!studentOnly && (
+                        <td style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>
+                          {s.id || s.studentId}
+                        </td>
+                      )}
+                      <td style={{ fontWeight: 700 }}>{s.name}</td>
+                      <td>
+                        <div>{stop || '—'}</div>
+                        {hasAdj && (
+                          <div style={{ fontSize: '0.62rem', color: 'var(--cyan)', marginTop: 1 }}>
+                            adj {adj > 0 ? '+' : ''}{adj} min
+                          </div>
+                        )}
+                      </td>
+                      <td>{s.predBoardingTime}</td>
+                      <td style={{ color: 'var(--cyan)', fontWeight: 700 }}>
+                        {/* Minutes countdown — headline */}
+                        <div style={{ fontWeight: 800, fontSize: '0.95rem' }}>
+                          {aiResult?.predicted_mins != null
+                            ? `${aiResult.predicted_mins} min`
+                            : unified.time}
+                        </div>
+                        {/* Wall-clock arrival time — below */}
+                        {aiResult?.eta_time && (
+                          <div style={{ fontSize: '0.8rem', color: 'var(--primary)', fontWeight: 600, marginTop: 2 }}>
+                            {aiResult.eta_time}
+                          </div>
+                        )}
+                        {/* Source badge */}
+                        {unified.source === 'gps' && (
+                          <span style={{ fontSize: '0.62rem', color: 'var(--emerald)' }}>📡 GPS</span>
+                        )}
+                        {unified.source === 'ai' && !aiResult?.predicted_mins && (
+                          <span style={{ fontSize: '0.62rem', color: 'var(--primary)' }}>🤖</span>
+                        )}
+                      </td>
+                      <td>
+                        {ciStr ? (
+                          <span style={{ color: ciCol, fontWeight: 700, fontSize: '0.8rem' }}>{ciStr}</span>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>—</span>
+                        )}
+                      </td>
+                      <td>{s.actualBoardingTime}</td>
+                      <td>
+                        <span className={`badge ${
+                          s.attendanceStatus === 'Boarded'  ? 'badge-active'  :
+                          s.attendanceStatus === 'Waiting'  ? 'badge-warning' : 'badge-danger'
+                        }`}>
+                          {s.attendanceStatus}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           )}
         </div>
       </div>
+
+      {/* ── Weather accuracy hint (admin only, shows if there are predictions) ── */}
+      {!studentOnly && Object.keys(predictions).length > 0 && (
+        <div className="glass-card" style={{
+          padding: '12px 18px',
+          display: 'flex', alignItems: 'center', gap: 12,
+          borderLeft: '3px solid var(--amber)',
+          background: 'rgba(245,158,11,0.05)',
+        }}>
+          <AlertTriangle size={16} style={{ color: 'var(--amber)', flexShrink: 0 }} />
+          <p style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', margin: 0 }}>
+            Confidence intervals show ±1 MAE range. Historical bias corrections from the last 14 days
+            of prediction logs are automatically applied. Higher confidence (green) means the model
+            has seen similar conditions frequently.
+          </p>
+        </div>
+      )}
 
     </div>
   );
