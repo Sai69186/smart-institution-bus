@@ -40,3 +40,5 @@ python_services/models/rf_model.pkl
 *.njsproj
 *.sln
 *.sw?
+
+python_services/models/*.pkl
