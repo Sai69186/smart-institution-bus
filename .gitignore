@@ -26,6 +26,10 @@ server/.env
 # Large data files — too big for GitHub (use locally only)
 python_services/data/*.csv
 
+# Large ML model files — over GitHub's 100MB limit
+# rf_model.pkl is 297MB — excluded. XGBoost and GB models are small enough.
+python_services/models/rf_model.pkl
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

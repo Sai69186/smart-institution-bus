@@ -39,12 +39,15 @@ def load_models():
         return _cache
     try:
         _cache['xgboost']  = joblib.load(os.path.join(MODELS_DIR, 'xgboost_model.pkl'))
-        _cache['rf']       = joblib.load(os.path.join(MODELS_DIR, 'rf_model.pkl'))
         _cache['gb']       = joblib.load(os.path.join(MODELS_DIR, 'gb_model.pkl'))
         _cache['encoders'] = joblib.load(os.path.join(MODELS_DIR, 'encoders.pkl'))
         _cache['stats']    = joblib.load(os.path.join(MODELS_DIR, 'model_stats.pkl'))
         _cache['scaler_X'] = joblib.load(os.path.join(MODELS_DIR, 'lstm_scaler_X.pkl'))
         _cache['scaler_y'] = joblib.load(os.path.join(MODELS_DIR, 'lstm_scaler_y.pkl'))
+
+        # Random Forest is large (297MB) — load only if present
+        rf_path = os.path.join(MODELS_DIR, 'rf_model.pkl')
+        _cache['rf'] = joblib.load(rf_path) if os.path.exists(rf_path) else None
 
         opt_stats_path = os.path.join(MODELS_DIR, 'optimization_stats.pkl')
         if os.path.exists(opt_stats_path):
@@ -263,8 +266,13 @@ def predict_boarding():
                 pred   = float(models['scaler_y'].inverse_transform(y_s)[0][0])
                 model_stats = stats.get('LSTM', {'mae': 1.8, 'train_time': 30, 'r2': None})
         elif model_id == 'RandomForest':
-            pred        = float(models['rf'].predict(X)[0])
-            model_stats = stats.get('RandomForest', {'mae': 1.5, 'train_time': 10, 'r2': None})
+            if models.get('rf') is None:
+                pred        = float(models['xgboost'].predict(X)[0])
+                model_stats = stats.get('RandomForest', {'mae': 1.5, 'train_time': 10, 'r2': None})
+                model_id    = 'RandomForest (XGBoost fallback)'
+            else:
+                pred        = float(models['rf'].predict(X)[0])
+                model_stats = stats.get('RandomForest', {'mae': 1.5, 'train_time': 10, 'r2': None})
         elif model_id == 'GradientBoosting':
             pred        = float(models['gb'].predict(X)[0])
             model_stats = stats.get('GradientBoosting', {'mae': 1.4, 'train_time': 14, 'r2': None})
