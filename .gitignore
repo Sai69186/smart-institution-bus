@@ -21,8 +21,10 @@ server/.env
 # Allow example/template env files (safe to commit)
 !.env.example
 !server/.env.example
-# Allow production placeholder (no real secrets)
 !.env.production
+
+# Large data files — too big for GitHub (use locally only)
+python_services/data/*.csv
 
 # Editor directories and files
 .vscode/*

@@ -1,27 +1,25 @@
 services:
 
-  # ── Main app: Node.js backend + React frontend (single URL) ──────────────────
+  # ── Node.js Backend ─────────────────────────────────────────────────────────
   - type: web
-    name: smart-institution-bus
+    name: campus-transit-server
     runtime: node
-    rootDir: .
-    buildCommand: npm install && npm run build && cd server && npm install
-    startCommand: cd server && node index.js
+    rootDir: server
+    buildCommand: npm install
+    startCommand: node index.js
     envVars:
       - key: NODE_ENV
         value: production
       - key: PORT
         value: 10000
       - key: MONGO_URI
-        sync: false          # set manually in Render dashboard — never commit secrets
+        sync: false
       - key: JWT_SECRET
-        sync: false          # generate: node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+        sync: false
       - key: PYTHON_SERVICE_URL
-        fromService:
-          name: campus-transit-ai
-          type: web
-          property: host
-          # Render auto-fills the internal URL of the Python service
+        sync: false
+      - key: CLIENT_URL
+        sync: false
       - key: SPEED_WARN_KMH
         value: 60
       - key: SPEED_CRITICAL_KMH
@@ -30,13 +28,13 @@ services:
         value: 75
     healthCheckPath: /health
 
-  # ── Python AI microservice ────────────────────────────────────────────────────
+  # ── Python AI Service ────────────────────────────────────────────────────────
   - type: web
     name: campus-transit-ai
     runtime: python
     rootDir: python_services
     buildCommand: pip install -r requirements.txt
-    startCommand: python app.py
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --timeout 120 --workers 1
     envVars:
       - key: PORT
-        value: 5001
+        value: 10000
