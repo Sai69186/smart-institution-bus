@@ -96,7 +96,9 @@ export async function apiFetch(path, options = {}) {
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
 
-  const response = await fetch(`${API}${path}`, { ...fetchOptions, headers });
+  // Strip redundant leading /api if passed (since API_URL already ends with /api)
+  const normalizedPath = path.startsWith('/api/') ? path.slice(4) : path;
+  const response = await fetch(`${API}${normalizedPath}`, { ...fetchOptions, headers });
 
   // Token expired mid-session — clear session and reload to login
   if (response.status === 401) {

@@ -6,7 +6,8 @@ import {
   Sliders, MessageSquare, History,
   TrendingUp, RefreshCw, BarChart2, ShieldAlert, Fuel, Zap,
   ChevronDown, ChevronUp, LogOut, Navigation, Activity,
-  ClipboardList, QrCode, Settings, Building2, ShieldCheck
+  ClipboardList, QrCode, Settings, Building2, ShieldCheck, Radio,
+  Sparkles
 } from 'lucide-react';
 
 // ─── NAV DEFINITIONS PER ROLE ───────────────────────────────────────────────
@@ -32,6 +33,7 @@ const INSTITUTION_ADMIN_NAV = [
     items: [
       { id: 'institution-admin-dashboard', label: 'Fleet & Students', icon: Building2 },
       { id: 'dashboard',                   label: 'Overview Dashboard', icon: LayoutDashboard },
+      { id: 'ai-assistant',                label: 'AI Transit Assistant', icon: Sparkles },
     ]
   },
   {
@@ -52,6 +54,7 @@ const INSTITUTION_ADMIN_NAV = [
       { id: 'notifications-alerts', label: 'Notifications',         icon: Bell },
       { id: 'emergency-mgmt',       label: 'Emergency SOS',         icon: ShieldAlert },
       { id: 'safety-risk',          label: 'Safety Risk Monitor',   icon: ShieldCheck },
+      { id: 'boarding-pulse',       label: 'Boarding Pulse',        icon: Radio },
       { id: 'reports',              label: 'Reports',               icon: FileText },
       { id: 'feedback-review',      label: 'Feedback',              icon: MessageSquare },
       { id: 'admin-panel',          label: 'Admin Panel',           icon: Sliders },
@@ -80,8 +83,9 @@ const ADMIN_NAV = [
     ]
   },
   {
-    title: 'AI Predictions',
+    title: 'AI Intelligence & LLM',
     items: [
+      { id: 'ai-assistant',           label: 'AI Transit Assistant',     icon: Sparkles },
       { id: 'predictive-boarding',    label: 'Boarding Estimation',      icon: Brain },
       { id: 'ai-analytics',           label: 'AI Analytics',             icon: BarChart2 },
       { id: 'prediction-history',     label: 'Prediction History',       icon: History },
@@ -108,6 +112,7 @@ const ADMIN_NAV = [
       { id: 'admin-panel',            label: 'Admin Control Panel',      icon: Sliders },
       { id: 'emergency-mgmt',         label: 'Emergency SOS Mgmt',       icon: ShieldAlert },
       { id: 'safety-risk',            label: 'Safety Risk Monitor',      icon: ShieldCheck },
+      { id: 'boarding-pulse',         label: 'Boarding Pulse',           icon: Radio },
     ]
   },
   {
@@ -123,6 +128,7 @@ const STUDENT_NAV = [
     title: 'My Dashboard',
     items: [
       { id: 'student-dashboard',          label: 'My Home',                  icon: LayoutDashboard },
+      { id: 'ai-assistant',               label: 'AI Transit Assistant',     icon: Sparkles },
     ]
   },
   {
@@ -144,6 +150,7 @@ const STUDENT_NAV = [
     items: [
       { id: 'student-notifications',      label: 'Notifications',            icon: Bell },
       { id: 'student-feedback',           label: 'Feedback & Complaints',    icon: MessageSquare },
+      { id: 'student-boarding-pulse',     label: 'Boarding Pulse',           icon: Radio },
     ]
   },
   {
@@ -159,6 +166,7 @@ const DRIVER_NAV = [
     title: 'My Dashboard',
     items: [
       { id: 'driver-dashboard',       label: 'Driver Home',              icon: LayoutDashboard },
+      { id: 'ai-assistant',           label: 'AI Transit Assistant',     icon: Sparkles },
     ]
   },
   {
@@ -180,6 +188,7 @@ const DRIVER_NAV = [
     items: [
       { id: 'driver-notifications',   label: 'Notifications',            icon: Bell },
       { id: 'driver-feedback',        label: 'Submit Feedback',          icon: MessageSquare },
+      { id: 'driver-boarding-pulse',  label: 'Boarding Forecast',        icon: Radio },
     ]
   },
   {

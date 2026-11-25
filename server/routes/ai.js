@@ -1,11 +1,31 @@
 /**
- * ai.js — Node.js proxy to the Python AI microservice (port 5001)
- * All requests are JWT-authenticated before forwarding to Python.
- * GPS data (lat/lng/speed) is auto-merged from the live Bus document.
+ * ai.js — Hybrid AI Route Layer for Campus Transit:
+ * 1. Traditional ML Proxies (Python Microservice on port 5001):
+ *    - Boarding time predictions (XGBoost, GradientBoost, Random Forest, LSTM)
+ *    - Graph & heuristic route optimization (2-opt, Dijkstra, Genetic, A*)
+ *
+ * 2. LLM Decision & Reasoning Services:
+ *    - POST /api/ai/assistant            — Natural language transit Q&A
+ *    - POST /api/ai/recommend-boarding   — Smart boarding decision with validation & fallback
+ *    - POST /api/ai/analyze-risk         — Natural language risk explanation & scoring
+ *    - POST /api/ai/explain-route        — Route sequence rationale & efficiency narration
+ *    - GET  /api/ai/logs                 — Evaluation log audit metrics
  */
+
 const express = require('express');
 const Bus     = require('../models/Bus');
-const { protect } = require('../middleware/auth');
+const LLMDecisionLog = require('../models/LLMDecisionLog');
+const { protect, adminOnly } = require('../middleware/auth');
+const llmService = require('../services/llm/llmService');
+const {
+  parseJsonSafe,
+  validateBoardingRecommendation,
+  validateRiskAnalysis,
+  validateRouteExplanation,
+} = require('../utils/llmResponseParser');
+const { buildBoardingContext, buildBoardingPrompt } = require('../services/transit/boardingContext');
+const { buildRiskContext, buildRiskPrompt }         = require('../services/transit/riskContext');
+const { buildRouteContext, buildRoutePrompt }       = require('../services/transit/routeContext');
 
 const router = express.Router();
 const PYTHON = process.env.PYTHON_SERVICE_URL || 'http://localhost:5001';
@@ -41,19 +61,20 @@ const resolveGPS = async (req) => {
   return {};
 };
 
+// ==============================================================================
+// ── 1. TRADITIONAL ML ENDPOINTS (Python Microservice) ─────────────────────────
+// ==============================================================================
+
 // ── POST /api/ai/predict/boarding ─────────────────────────────────────────────
-// Merges live bus GPS automatically before calling Python.
-// Also injects server-side hour_of_day so the caller doesn't need to pass it.
 router.post('/predict/boarding', protect, async (req, res) => {
   try {
     const liveGPS = await resolveGPS(req);
     const now = new Date();
 
-    // Merge order: live GPS < server time < caller body (caller always wins)
     const body = {
-      hour_of_day: now.getHours(),           // server-side hour; caller can override
-      ...liveGPS,                            // bus_lat, bus_lng, speed_kmh, occupancy
-      ...req.body,                           // caller overrides everything
+      hour_of_day: now.getHours(),
+      ...liveGPS,
+      ...req.body,
     };
 
     const { status, data } = await callPython('/predict/boarding', body);
@@ -64,11 +85,6 @@ router.post('/predict/boarding', protect, async (req, res) => {
 });
 
 // ── POST /api/ai/predict/all-stops ────────────────────────────────────────────
-// Predict boarding time for ALL remaining stops on a bus's route in one call.
-// Uses the Python /predict/batch endpoint so all stops are handled in a single
-// HTTP round-trip instead of N sequential calls.
-// Returns { busNumber, model, gps_used, predictions: [{ stop, predicted_mins,
-//           eta_time, ci_low_mins, ci_high_mins, distance_km, gps_used }] }
 router.post('/predict/all-stops', protect, async (req, res) => {
   try {
     const liveGPS = await resolveGPS(req);
@@ -77,10 +93,9 @@ router.post('/predict/all-stops', protect, async (req, res) => {
       busNumber,
       weather = 'Sunny',
       academic_period = 'Regular Semester',
-      historical_adjustments = {},   // { stopName: adjustmentMins }
+      historical_adjustments = {},
     } = req.body;
 
-    // Resolve the bus document (driver gets their own bus automatically)
     const busDoc = busNumber
       ? await Bus.findOne({ busNumber: busNumber.toUpperCase() })
       : req.user.role === 'driver'
@@ -89,26 +104,23 @@ router.post('/predict/all-stops', protect, async (req, res) => {
 
     if (!busDoc) return res.status(404).json({ error: 'Bus not found.' });
 
-    const now     = new Date();
-    const dayName = now.toLocaleDateString('en-US', { weekday: 'long' });
+    const now       = new Date();
+    const dayName   = now.toLocaleDateString('en-US', { weekday: 'long' });
     const hourOfDay = now.getHours();
 
-    // Build the batch request body — common fields shared across all stops
     const common = {
-      ...liveGPS,                           // bus_lat, bus_lng, speed_kmh, occupancy
+      ...liveGPS,
       weather,
       academic_period,
       day_of_week: dayName,
       hour_of_day: hourOfDay,
     };
 
-    // Per-stop fields (stop name + its historical bias correction)
-    const stopItems = busDoc.stopSequence.map(stop => ({
+    const stopItems = (busDoc.stopSequence || []).map(stop => ({
       stop,
       historical_adj: historical_adjustments[stop] || 0,
     }));
 
-    // Single call to Python batch endpoint
     const { status, data } = await callPython('/predict/batch', {
       model,
       common,
@@ -116,9 +128,8 @@ router.post('/predict/all-stops', protect, async (req, res) => {
     });
 
     if (status !== 200 || data.error) {
-      // Graceful degradation: fall back to parallel individual calls
       const fallbackResults = await Promise.allSettled(
-        busDoc.stopSequence.map(stop =>
+        (busDoc.stopSequence || []).map(stop =>
           callPython('/predict/boarding', {
             ...common,
             stop,
@@ -128,7 +139,7 @@ router.post('/predict/all-stops', protect, async (req, res) => {
         )
       );
 
-      const predictions = busDoc.stopSequence.map((stop, i) => {
+      const predictions = (busDoc.stopSequence || []).map((stop, i) => {
         const result = fallbackResults[i];
         if (result.status === 'fulfilled' && !result.value.data.error) {
           const d = result.value.data;
@@ -153,9 +164,9 @@ router.post('/predict/all-stops', protect, async (req, res) => {
     }
 
     res.json({
-      busNumber:  busDoc.busNumber,
+      busNumber:   busDoc.busNumber,
       model,
-      gps_used:   !!liveGPS.bus_lat,
+      gps_used:    !!liveGPS.bus_lat,
       predictions: data.predictions,
       source:      'batch',
     });
@@ -165,14 +176,12 @@ router.post('/predict/all-stops', protect, async (req, res) => {
 });
 
 // ── POST /api/ai/optimize/route ───────────────────────────────────────────────
-// Merges live bus GPS to find nearest stop as actual start
 router.post('/optimize/route', protect, async (req, res) => {
   try {
     const liveGPS = await resolveGPS(req);
-
     const body = {
       ...req.body,
-      ...liveGPS,   // GPS overrides static start if available
+      ...liveGPS,
     };
 
     const { status, data } = await callPython('/optimize/route', body);
@@ -212,6 +221,405 @@ router.get('/health', async (_req, res) => {
     res.status(status).json(data);
   } catch (err) {
     res.status(503).json({ error: 'AI service unavailable.', detail: err.message });
+  }
+});
+
+// ==============================================================================
+// ── 2. LLM REASONING & DECISION SERVICES ──────────────────────────────────────
+// ==============================================================================
+
+// ── POST /api/ai/recommend-boarding ───────────────────────────────────────────
+// Module 2: Smart Boarding Recommendation
+router.post('/recommend-boarding', protect, async (req, res) => {
+  const startTime = Date.now();
+  let context = null;
+
+  try {
+    // 1. Build live database context
+    context = await buildBoardingContext({
+      userId: req.user._id,
+      userInstitutionId: req.user.institutionId,
+      studentId: req.body.studentId,
+      manualOverrides: req.body,
+    });
+
+    const validStops = context.stops.map(s => s.name);
+    const { systemPrompt, messages } = buildBoardingPrompt(context);
+
+    // 2. Call unified LLM service
+    let llmResult;
+    try {
+      llmResult = await llmService.generate(messages, systemPrompt, {
+        temperature: 0.2,
+      });
+    } catch (llmErr) {
+      console.warn('[LLM Boarding] Primary LLM failed, using fallback engine:', llmErr.message);
+
+      // Fallback deterministic logic:
+      const fallbackStop = context.student.pickupPoint || (validStops[0] || 'Main Gate');
+      const fallbackData = {
+        decision: context.bus.availableSeats <= 0 ? 'USE_ALTERNATIVE_STOP' : 'KEEP_ASSIGNED_STOP',
+        recommendedStop: fallbackStop,
+        reason: context.bus.availableSeats <= 0
+          ? 'Assigned bus is currently full. Alternative stop recommended.'
+          : 'Proceed to your scheduled boarding point. Bus is on route.',
+        confidence: 'LOW',
+        riskLevel: context.bus.speedKmh < 15 ? 'MEDIUM' : 'LOW',
+        etaMinutes: context.bus.etaToNextStopMins || 10,
+        warnings: ['AI inference fallback mode active.'],
+        isFallback: true,
+      };
+
+      // Record fallback log
+      await LLMDecisionLog.create({
+        institutionId: req.user.institutionId || null,
+        userId: req.user._id,
+        userRole: req.user.role,
+        requestType: 'boarding_recommendation',
+        provider: 'fallback_engine',
+        inputContext: context,
+        decision: fallbackData.decision,
+        parsedResponse: fallbackData,
+        latencyMs: Date.now() - startTime,
+        success: true,
+        error: llmErr.message,
+      });
+
+      return res.json({
+        success: true,
+        data: fallbackData,
+        source: 'fallback',
+      });
+    }
+
+    // 3. Parse & Validate LLM output
+    const parsed = parseJsonSafe(llmResult.text);
+    let validatedData;
+
+    if (parsed.success) {
+      const validation = validateBoardingRecommendation(parsed.data, validStops);
+      validatedData = validation.data;
+    } else {
+      // Fallback if LLM generated invalid JSON syntax
+      validatedData = {
+        decision: 'KEEP_ASSIGNED_STOP',
+        recommendedStop: context.student.pickupPoint || 'Assigned Stop',
+        reason: cleanJsonText(llmResult.text).slice(0, 200) || 'Follow standard route schedule.',
+        confidence: 'LOW',
+        riskLevel: 'LOW',
+        etaMinutes: null,
+        warnings: ['Structured validation repair applied.'],
+      };
+    }
+
+    // 4. Log decision for academic audit & observability
+    await LLMDecisionLog.create({
+      institutionId: req.user.institutionId || null,
+      userId: req.user._id,
+      userRole: req.user.role,
+      requestType: 'boarding_recommendation',
+      provider: llmResult.provider,
+      inputContext: context,
+      rawResponse: llmResult.text,
+      decision: validatedData.decision,
+      parsedResponse: validatedData,
+      latencyMs: llmResult.latencyMs,
+      success: true,
+    });
+
+    return res.json({
+      success: true,
+      data: validatedData,
+      context,
+      meta: {
+        provider: llmResult.provider,
+        latencyMs: llmResult.latencyMs,
+      },
+    });
+  } catch (err) {
+    console.error('[recommend-boarding] Error:', err);
+    res.status(500).json({
+      success: false,
+      error: 'Smart boarding recommendation failed.',
+      detail: err.message,
+    });
+  }
+});
+
+// ── POST /api/ai/analyze-risk ─────────────────────────────────────────────────
+// Module 3: AI Risk Explanation & Narration
+router.post('/analyze-risk', protect, async (req, res) => {
+  const startTime = Date.now();
+  try {
+    const context = await buildRiskContext({
+      busNumber: req.body.busNumber,
+      institutionId: req.user.institutionId,
+      driverId: req.user.role === 'driver' ? req.user._id : req.body.driverId,
+      manualOverrides: req.body,
+    });
+
+    const { systemPrompt, messages } = buildRiskPrompt(context);
+
+    let llmResult;
+    try {
+      llmResult = await llmService.generate(messages, systemPrompt, {
+        temperature: 0.2,
+      });
+    } catch (llmErr) {
+      console.warn('[LLM Risk] Primary LLM failed, using fallback risk scoring:', llmErr.message);
+
+      const isHighSpeed = context.currentSpeedKmh > context.speedLimitWarnKmh;
+      const fallbackRisk = {
+        riskLevel: isHighSpeed ? 'HIGH' : 'LOW',
+        keyFactors: [
+          isHighSpeed ? `Speed exceeding threshold (${context.currentSpeedKmh} km/h)` : 'Speed within limit',
+          `Driver risk rating: ${context.driverRiskScore}/100`,
+        ],
+        explanation: isHighSpeed
+          ? `Current speed of ${context.currentSpeedKmh} km/h exceeds the standard limit of ${context.speedLimitWarnKmh} km/h.`
+          : 'Telemetry values are within nominal campus transit parameters.',
+        recommendation: isHighSpeed
+          ? 'Reduce vehicle speed to safe operational limits immediately.'
+          : 'Continue safe driving according to route guidelines.',
+        safetyScore: isHighSpeed ? 40 : 90,
+        isFallback: true,
+      };
+
+      await LLMDecisionLog.create({
+        institutionId: req.user.institutionId || null,
+        userId: req.user._id,
+        userRole: req.user.role,
+        requestType: 'risk_analysis',
+        provider: 'fallback_engine',
+        inputContext: context,
+        decision: fallbackRisk.riskLevel,
+        parsedResponse: fallbackRisk,
+        latencyMs: Date.now() - startTime,
+        success: true,
+      });
+
+      return res.json({
+        success: true,
+        data: fallbackRisk,
+        source: 'fallback',
+      });
+    }
+
+    const parsed = parseJsonSafe(llmResult.text);
+    const validation = validateRiskAnalysis(parsed.success ? parsed.data : {});
+    const validatedData = validation.data;
+
+    await LLMDecisionLog.create({
+      institutionId: req.user.institutionId || null,
+      userId: req.user._id,
+      userRole: req.user.role,
+      requestType: 'risk_analysis',
+      provider: llmResult.provider,
+      inputContext: context,
+      rawResponse: llmResult.text,
+      decision: validatedData.riskLevel,
+      parsedResponse: validatedData,
+      latencyMs: llmResult.latencyMs,
+      success: true,
+    });
+
+    res.json({
+      success: true,
+      data: validatedData,
+      context,
+      meta: {
+        provider: llmResult.provider,
+        latencyMs: llmResult.latencyMs,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Risk analysis failed.', detail: err.message });
+  }
+});
+
+// ── POST /api/ai/explain-route ────────────────────────────────────────────────
+// Module 4: AI Route Optimization Explanation
+router.post('/explain-route', protect, async (req, res) => {
+  const startTime = Date.now();
+  try {
+    const context = buildRouteContext(req.body);
+    const { systemPrompt, messages } = buildRoutePrompt(context);
+
+    let llmResult;
+    try {
+      llmResult = await llmService.generate(messages, systemPrompt, {
+        temperature: 0.3,
+      });
+    } catch (llmErr) {
+      const fallbackRoute = {
+        summary: `Optimized ${context.totalStops} stops along the route using ${context.algorithm}.`,
+        reason: 'Stop sequence reordered to reduce redundant backtracking and distance.',
+        efficiencyGain: context.distanceKm ? `Total route length: ${context.distanceKm} km` : 'Optimized sequence',
+        warnings: [],
+        isFallback: true,
+      };
+
+      return res.json({
+        success: true,
+        data: fallbackRoute,
+        source: 'fallback',
+      });
+    }
+
+    const parsed = parseJsonSafe(llmResult.text);
+    const validation = validateRouteExplanation(parsed.success ? parsed.data : {});
+    const validatedData = validation.data;
+
+    await LLMDecisionLog.create({
+      institutionId: req.user.institutionId || null,
+      userId: req.user._id,
+      userRole: req.user.role,
+      requestType: 'route_explanation',
+      provider: llmResult.provider,
+      inputContext: context,
+      rawResponse: llmResult.text,
+      decision: validatedData.summary,
+      parsedResponse: validatedData,
+      latencyMs: llmResult.latencyMs,
+      success: true,
+    });
+
+    res.json({
+      success: true,
+      data: validatedData,
+      meta: {
+        provider: llmResult.provider,
+        latencyMs: llmResult.latencyMs,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Route explanation failed.', detail: err.message });
+  }
+});
+
+// ── POST /api/ai/assistant ────────────────────────────────────────────────────
+// Module 1: AI Transit Assistant (Natural language Q&A with live grounding)
+router.post('/assistant', protect, async (req, res) => {
+  try {
+    const { message, history = [], currentView = 'dashboard' } = req.body;
+    if (!message || typeof message !== 'string') {
+      return res.status(400).json({ error: 'User message is required.' });
+    }
+
+    // Grounding: Fetch real-time status of user's bus or institution fleet
+    let fleetSummary = [];
+    const instFilter = req.user.institutionId ? { institutionId: req.user.institutionId } : {};
+
+    if (req.user.role === 'student') {
+      const student = await require('../models/Student').findOne({ email: req.user.email });
+      if (student?.assignedBus) {
+        const bus = await Bus.findOne({ busNumber: student.assignedBus.toUpperCase(), ...instFilter });
+        if (bus) {
+          fleetSummary.push(`Assigned Bus ${bus.busNumber}: Status=${bus.status}, Speed=${bus.speed}km/h, NextStop=${bus.nextStop || 'N/A'}, ETA=${bus.etaToNextStop || 0}mins, Seats Available=${Math.max(0, bus.capacity - bus.occupied)}.`);
+        }
+      }
+    } else if (req.user.role === 'driver') {
+      const bus = await Bus.findOne({ driverId: req.user._id });
+      if (bus) {
+        fleetSummary.push(`Your Assigned Bus ${bus.busNumber}: Status=${bus.status}, Speed=${bus.speed}km/h, NextStop=${bus.nextStop || 'N/A'}, RemainingStops=${(bus.remainingStops || []).join(' -> ')}, RiskScore=${bus.driverRiskScore}/100.`);
+      }
+    } else {
+      // Admin: summarize fleet
+      const activeBuses = await Bus.find(instFilter).select('busNumber status speed occupied capacity nextStop').limit(10);
+      fleetSummary = activeBuses.map(b => `${b.busNumber}: ${b.status} (${b.occupied}/${b.capacity} seats, speed ${b.speed}km/h)`);
+    }
+
+    const systemPrompt = `You are the Campus Transit AI Assistant for Smart Institution Bus.
+User details: Role=${req.user.role}, Name=${req.user.name || 'User'}, View=${currentView}.
+Real-time fleet telemetry:
+${fleetSummary.length > 0 ? fleetSummary.join('\n') : 'No active bus updates at this exact second.'}
+
+Instructions:
+1. Answer directly, politely, and concisely (2-4 sentences max unless asked for detail).
+2. Reference real-time bus locations, ETAs, delays, or safety guidelines when relevant.
+3. If asked about emergencies or SOS, advise using the Emergency SOS button in the app immediately.`;
+
+    // Limit conversation memory to last 6 turns to keep context fast and focused
+    const recentHistory = (Array.isArray(history) ? history.slice(-6) : []).map(h => ({
+      role: h.role === 'assistant' || h.role === 'bot' ? 'assistant' : 'user',
+      content: String(h.content || ''),
+    }));
+
+    recentHistory.push({ role: 'user', content: message });
+
+    let llmResult;
+    try {
+      llmResult = await llmService.generate(recentHistory, systemPrompt, {
+        temperature: 0.5,
+      });
+    } catch (llmErr) {
+      return res.json({
+        success: true,
+        reply: "I am having temporary trouble reaching the language service, but your bus's real-time tracker and GPS updates on your dashboard remain fully active.",
+        isFallback: true,
+      });
+    }
+
+    // Decision log for assistant
+    await LLMDecisionLog.create({
+      institutionId: req.user.institutionId || null,
+      userId: req.user._id,
+      userRole: req.user.role,
+      requestType: 'assistant_chat',
+      provider: llmResult.provider,
+      inputContext: { message, currentView, fleetSummary },
+      rawResponse: llmResult.text,
+      decision: 'chat_reply',
+      latencyMs: llmResult.latencyMs,
+      success: true,
+    });
+
+    res.json({
+      success: true,
+      reply: llmResult.text,
+      meta: {
+        provider: llmResult.provider,
+        latencyMs: llmResult.latencyMs,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Assistant service failed.', detail: err.message });
+  }
+});
+
+// ── GET /api/ai/logs ──────────────────────────────────────────────────────────
+// Evaluation metrics & logs for Viva demonstration / Admin dashboard
+router.get('/logs', protect, adminOnly, async (req, res) => {
+  try {
+    const instFilter = req.user.role === 'super_admin' ? {} : { institutionId: req.user.institutionId };
+    const limit = Math.min(100, parseInt(req.query.limit || '50', 10));
+
+    const [logs, stats] = await Promise.all([
+      LLMDecisionLog.find(instFilter)
+        .sort({ createdAt: -1 })
+        .limit(limit)
+        .populate('userId', 'name role email')
+        .lean(),
+      LLMDecisionLog.aggregate([
+        { $match: instFilter },
+        {
+          $group: {
+            _id: '$requestType',
+            totalCalls: { $sum: 1 },
+            avgLatencyMs: { $avg: '$latencyMs' },
+            successCount: { $sum: { $cond: ['$success', 1, 0] } },
+          },
+        },
+      ]),
+    ]);
+
+    res.json({
+      logs,
+      stats,
+      totalCount: logs.length,
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to retrieve AI logs.', detail: err.message });
   }
 });
 

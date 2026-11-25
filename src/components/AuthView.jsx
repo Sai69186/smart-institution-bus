@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { BOARDING_STOPS, DEPT_OPTIONS, YEAR_OPTIONS } from '../utils/studentHelpers';
 import campusBusHero from '../assets/campus_bus_hero.png';
+import StudentBusBoardingScene from './StudentBusBoardingScene';
 const AuthView = ({ setCurrentView }) => {
   const { setCurrentUser, triggerToast, loginUser, registerUser, fetchAvailableBuses,
           boardingStopsFromDB, fetchBoardingStops, suggestBoardingStop,
@@ -293,7 +294,7 @@ const AuthView = ({ setCurrentView }) => {
               </div>
               <div>
                 <div style={{ fontFamily: 'var(--font-heading)', fontWeight: 900, fontSize: '1.05rem', background: 'linear-gradient(135deg, var(--primary), var(--cyan))', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>Campus Transit AI</div>
-                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 600 }}>Vignan's LARA Institute · Vadlamudi</div>
+                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 600 }}>Smart Institution Bus Management</div>
               </div>
             </div>
 
@@ -331,12 +332,11 @@ const AuthView = ({ setCurrentView }) => {
             </div>
           </div>
 
-          {/* Hero image */}
-          <div style={{ position: 'relative', margin: '18px 0', height: 170, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <img src={campusBusHero} alt="Smart Campus Bus"
-              style={{ maxHeight: '100%', maxWidth: '88%', objectFit: 'contain', filter: 'drop-shadow(0 20px 40px rgba(0,0,0,0.18))', transition: 'transform 0.35s ease' }}
-              onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.05) translateY(-4px)'}
-              onMouseLeave={e => e.currentTarget.style.transform = 'scale(1) translateY(0)'}
+          {/* Animated Student Bus Boarding Scene */}
+          <div style={{ position: 'relative', margin: '20px 0 16px', zIndex: 2 }}>
+            <StudentBusBoardingScene 
+              isLoggingIn={loginLoading || signupLoading} 
+              activeRole={tab === 'signup' ? signupRole : 'student'} 
             />
           </div>
 

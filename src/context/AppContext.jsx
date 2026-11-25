@@ -1,7 +1,7 @@
-﻿import React, { createContext, useState, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useState, useEffect, useCallback, useRef } from 'react';
 import { io as socketIO } from 'socket.io-client';
 import { getStudentAlerts } from '../utils/studentHelpers';
-import { apiFetch } from '../utils/apiFetch';
+import { apiFetch, apiFetchJson } from '../utils/apiFetch';
 import { API_URL as API, SOCKET_URL } from '../utils/config';
 
 export { getMyStudent, getStudentAlerts, minsToTime, computeHistoryStats, weatherDelayMins } from '../utils/studentHelpers';
@@ -204,6 +204,11 @@ export const AppProvider = ({ children }) => {
   const userInstitutionId = currentUser ? currentUser.institutionId  : null;
   const userId          = currentUser ? (currentUser._id || currentUser.id) : null;
   const userStudentId   = currentUser ? currentUser.studentId       : null;
+
+  // ── Central API fetch helper with current user session bound ─────────────
+  const contextApiFetch = useCallback((path, opts = {}) => {
+    return apiFetchJson(path, { user: currentUser, setCurrentUser, ...opts });
+  }, [currentUser]);
 
   // Persist / clear session
   useEffect(() => {
@@ -1538,7 +1543,7 @@ export const AppProvider = ({ children }) => {
     } catch { triggerToast('AI service unavailable.', 'danger'); return false; }
   }, [userToken]);
 
-  // ── Allocation: preview (dry-run) ────────────────────────────────────────
+  // ── Allocation: preview (dry-run, legacy) ────────────────────────────────
   const previewAllocation = useCallback(async () => {
     if (!currentUser?.token) return null;
     try {
@@ -1551,7 +1556,7 @@ export const AppProvider = ({ children }) => {
     } catch { return null; }
   }, [userToken]);
 
-  // ── Allocation: run + save ────────────────────────────────────────────────
+  // ── Allocation: run + save (legacy) ──────────────────────────────────────
   const runAllocation = useCallback(async () => {
     if (!currentUser?.token) return null;
     try {
@@ -1562,20 +1567,163 @@ export const AppProvider = ({ children }) => {
       const data = await res.json();
       if (!res.ok) { triggerToast(data.message || 'Allocation failed.', 'danger'); return null; }
       triggerToast(`Allocated ${data.summary?.allocatedCount || 0} students to buses.`, 'success');
-
-      // Refresh buses for all admin roles
       const adminRoles = ['admin', 'institution_admin', 'super_admin'];
       if (adminRoles.includes(currentUser.role)) fetchBuses();
-
-      // If a student is logged in, re-fetch their profile so assignedBus
-      // updates immediately in the portal without requiring a page reload
-      if (currentUser.role === 'student') {
-        await fetchStudentProfile(currentUser);
-      }
-
+      if (currentUser.role === 'student') await fetchStudentProfile(currentUser);
       return data;
     } catch { triggerToast('Cannot reach server.', 'danger'); return null; }
   }, [userToken, userRole, fetchBuses, fetchStudentProfile]);
+
+  // ── NEW: Cluster Allocation — fetch analysis (dry-run) ───────────────────
+  /**
+   * GET /api/allocation/clusters?k=N
+   * Returns the weighted K-Means cluster plan without writing to DB.
+   * @param {number} [k] — optional forced cluster count
+   */
+  const fetchAllocationClusters = useCallback(async (k) => {
+    if (!currentUser?.token) return null;
+    try {
+      const params = k ? `?k=${k}` : '';
+      const res = await fetch(`${API}/allocation/clusters${params}`, {
+        headers: { Authorization: `Bearer ${currentUser.token}` },
+      });
+      const data = await res.json();
+      if (!res.ok) { triggerToast(data.message || 'Cluster analysis failed.', 'danger'); return null; }
+      return data; // { k, iterations, silhouette, perCluster, perBus, allocated, unallocated, summary }
+    } catch { triggerToast('Cannot reach server.', 'danger'); return null; }
+  }, [userToken]);
+
+  // ── NEW: Cluster Allocation — run + save ─────────────────────────────────
+  /**
+   * POST /api/allocation/clusters/run  { k?: number }
+   * Runs weighted K-Means, saves student assignments AND updates
+   * bus stop sequences from cluster route ordering.
+   * @param {number} [k] — optional forced cluster count
+   */
+  const runClusterAllocation = useCallback(async (k) => {
+    if (!currentUser?.token) return null;
+    try {
+      const res = await fetch(`${API}/allocation/clusters/run`, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
+        body:    JSON.stringify(k ? { k } : {}),
+      });
+      const data = await res.json();
+      if (!res.ok) { triggerToast(data.message || 'Cluster allocation failed.', 'danger'); return null; }
+      triggerToast(
+        `✅ Cluster allocation complete — ${data.summary?.allocatedCount || 0} students across ${data.summary?.clustersFormed || 0} clusters.`,
+        'success'
+      );
+      // Refresh buses so stop sequences update immediately in Live Tracking / Bus Management
+      const adminRoles = ['admin', 'institution_admin', 'super_admin'];
+      if (adminRoles.includes(currentUser.role)) await fetchBuses();
+      if (currentUser.role === 'student') await fetchStudentProfile(currentUser);
+      return data;
+    } catch { triggerToast('Cannot reach server.', 'danger'); return null; }
+  }, [userToken, userRole, fetchBuses, fetchStudentProfile]);
+
+  // ── Smart Boarding Pulse + Live Trip Companion ───────────────────────────
+
+  /**
+   * Student: fetch full live-trip payload — journey strip, seat ring,
+   * urgency level, check-in state, bus position.
+   * Auto-refreshes every 15 s when the view is mounted (caller's responsibility).
+   */
+  const fetchMyBoardingFeed = useCallback(async () => {
+    if (!currentUser?.token) return null;
+    try {
+      const res = await fetch(`${API}/boarding-pulse/my-feed`, {
+        headers: { Authorization: `Bearer ${currentUser.token}` },
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch { return null; }
+  }, [userToken]);
+
+  /**
+   * Student: tap "I'm at my stop" — notifies driver in real time.
+   * @param {string} [stopName] — override (defaults to profile pickupPoint)
+   */
+  const confirmBoardingCheckin = useCallback(async (stopName) => {
+    if (!currentUser?.token) return null;
+    try {
+      const res = await fetch(`${API}/boarding-pulse/checkin`, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
+        body:    JSON.stringify(stopName ? { stopName } : {}),
+      });
+      const data = await res.json();
+      if (!res.ok) { triggerToast(data.message || 'Check-in failed.', 'danger'); return null; }
+      triggerToast(`✅ ${data.message}`, 'success');
+      return data;
+    } catch { triggerToast('Cannot reach server.', 'danger'); return null; }
+  }, [userToken]);
+
+  /**
+   * Student: cancel check-in (e.g. they went back inside).
+   */
+  const cancelBoardingCheckin = useCallback(async (stopName) => {
+    if (!currentUser?.token) return null;
+    try {
+      const res = await fetch(`${API}/boarding-pulse/checkin`, {
+        method:  'DELETE',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentUser.token}` },
+        body:    JSON.stringify(stopName ? { stopName } : {}),
+      });
+      const data = await res.json();
+      if (!res.ok) { triggerToast(data.message || 'Cancel failed.', 'danger'); return null; }
+      triggerToast('Check-in cancelled.', 'info');
+      return data;
+    } catch { triggerToast('Cannot reach server.', 'danger'); return null; }
+  }, [userToken]);
+
+  /**
+   * Driver: get per-stop forecast (expected vs confirmed vs boarded vs absent)
+   * + recommended dwell time for each upcoming stop.
+   * @param {string} [busNumber] — admin override; driver uses their own bus
+   */
+  const fetchDriverForecast = useCallback(async (busNumber) => {
+    if (!currentUser?.token) return null;
+    try {
+      const params = busNumber ? `?busNumber=${encodeURIComponent(busNumber)}` : '';
+      const res = await fetch(`${API}/boarding-pulse/driver-forecast${params}`, {
+        headers: { Authorization: `Bearer ${currentUser.token}` },
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch { return null; }
+  }, [userToken]);
+
+  /**
+   * Admin: day-of-week × stop attendance heatmap + fleet rebalancing suggestions.
+   * @param {number} [weeks=4] — look-back window in weeks
+   */
+  const fetchBoardingHeatmap = useCallback(async (weeks = 4) => {
+    if (!currentUser?.token) return null;
+    try {
+      const res = await fetch(`${API}/boarding-pulse/admin-heatmap?weeks=${weeks}`, {
+        headers: { Authorization: `Bearer ${currentUser.token}` },
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch { return null; }
+  }, [userToken]);
+
+  /**
+   * Student / Admin: punctuality score for last 30 trips.
+   * @param {string} [studentId] — admin override; student uses own profile
+   */
+  const fetchMyPunctuality = useCallback(async (studentId) => {
+    if (!currentUser?.token) return null;
+    try {
+      const params = studentId ? `?studentId=${encodeURIComponent(studentId)}` : '';
+      const res = await fetch(`${API}/boarding-pulse/punctuality${params}`, {
+        headers: { Authorization: `Bearer ${currentUser.token}` },
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch { return null; }
+  }, [userToken]);
 
   // ── Prediction: historical adjustment for a stop ─────────────────────────
   const fetchPredictionAdjustment = useCallback(async (stop, { days = 14, weather: w = '' } = {}) => {
@@ -2031,6 +2179,8 @@ export const AppProvider = ({ children }) => {
       retrainAIModels,
       previewAllocation,
       runAllocation,
+      fetchAllocationClusters,
+      runClusterAllocation,
       fetchPredictionAdjustment,
       sosActive,
       sosMessages,
@@ -2051,6 +2201,14 @@ export const AppProvider = ({ children }) => {
       acknowledgeRiskEvent,
       acknowledgeAllRiskEvents,
       reinstateDriver,
+      // ── Smart Boarding Pulse + Live Trip Companion ──────────────────────
+      fetchMyBoardingFeed,
+      confirmBoardingCheckin,
+      cancelBoardingCheckin,
+      fetchDriverForecast,
+      fetchBoardingHeatmap,
+      fetchMyPunctuality,
+      apiFetch: contextApiFetch,
     }}>
       {children}
     </AppContext.Provider>

@@ -139,46 +139,94 @@ const DashboardView = ({ setCurrentView }) => {
       {/* Grid of four Stats Widgets */}
       <div className="dashboard-grid">
         
-        <div className="glass-card stats-card featured" style={{ borderTop: '3px solid var(--primary)' }}>
+        <div className="glass-card-holo stats-card featured stagger-1" style={{ borderTop: '3px solid var(--primary)' }}>
           <div className="stats-info">
-            <h4>Active Buses</h4>
-            <h2 style={{ color: 'var(--primary)' }}>{activeBuses} <span style={{ fontSize: '1rem', color: 'var(--text-muted)' }}>/ {buses.length}</span></h2>
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '4px' }}>🚌 Fleet on road now</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span className="radar-beacon"><span className="radar-beacon-dot" /></span>
+              <h4 style={{ margin: 0 }}>Active Fleet</h4>
+            </div>
+            <h2 style={{ color: 'var(--primary)', marginTop: 8 }} className="telemetry-mono">
+              {activeBuses} <span style={{ fontSize: '1rem', color: 'var(--text-muted)' }}>/ {buses.length}</span>
+            </h2>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span>🚌 Live dispatch on road</span>
+            </div>
           </div>
-          <div className="stats-icon primary-light">
+          <div className="stats-icon primary-light animate-float">
             <Bus size={24} />
           </div>
         </div>
 
-        <div className="glass-card stats-card" style={{ borderTop: '3px solid var(--cyan)' }}>
+        <div className="glass-card-holo stats-card stagger-2" style={{ borderTop: '3px solid var(--cyan)' }}>
           <div className="stats-info">
-            <h4>Fleet Occupancy</h4>
-            <h2 style={{ color: 'var(--cyan)' }}>{occupancyPercent}<span style={{ fontSize: '1.2rem' }}>%</span></h2>
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '4px' }}>👥 {totalOccupied} / {totalCapacity} seats</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span className="radar-beacon"><span className="radar-beacon-dot cyan" /></span>
+              <h4 style={{ margin: 0 }}>Fleet Occupancy</h4>
+            </div>
+            <h2 style={{ color: 'var(--cyan)', marginTop: 8 }} className="telemetry-mono">
+              {occupancyPercent}<span style={{ fontSize: '1.2rem' }}>%</span>
+            </h2>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+              👥 {totalOccupied} / {totalCapacity} seats filled
+            </div>
+            <div style={{ width: '100%', height: 6, background: 'var(--bg-tertiary)', borderRadius: 99, marginTop: 8, overflow: 'hidden' }}>
+              <div 
+                className="progress-bar-striped-flow" 
+                style={{ 
+                  width: `${Math.min(occupancyPercent, 100)}%`, 
+                  height: '100%', 
+                  background: 'linear-gradient(90deg, var(--cyan), var(--primary))',
+                  borderRadius: 99 
+                }} 
+              />
+            </div>
           </div>
-          <div className="stats-icon cyan-light">
+          <div className="stats-icon cyan-light animate-float" style={{ animationDelay: '0.6s' }}>
             <Users size={24} />
           </div>
         </div>
 
-        <div className="glass-card stats-card" style={{ borderTop: '3px solid var(--emerald)' }}>
+        <div className="glass-card-holo stats-card stagger-3" style={{ borderTop: '3px solid var(--emerald)' }}>
           <div className="stats-info">
-            <h4>AI Boarded</h4>
-            <h2 style={{ color: 'var(--emerald)' }}>{boardedCount} <span style={{ fontSize: '1rem', color: 'var(--text-muted)' }}>/ {predictedBoarding}</span></h2>
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '4px' }}>✅ Prediction accuracy live</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span className="radar-beacon"><span className="radar-beacon-dot" /></span>
+              <h4 style={{ margin: 0 }}>AI Boarded</h4>
+            </div>
+            <h2 style={{ color: 'var(--emerald)', marginTop: 8 }} className="telemetry-mono">
+              {boardedCount} <span style={{ fontSize: '1rem', color: 'var(--text-muted)' }}>/ {predictedBoarding}</span>
+            </h2>
+            <div style={{ fontSize: '0.72rem', color: 'var(--emerald)', marginTop: '4px', fontWeight: 600 }}>
+              ✨ AI Prediction verified
+            </div>
           </div>
-          <div className="stats-icon emerald-light">
+          <div className="stats-icon emerald-light animate-float" style={{ animationDelay: '1.2s' }}>
             <CheckCircle size={24} />
           </div>
         </div>
 
-        <div className="glass-card stats-card" style={{ borderTop: `3px solid ${delayedBuses > 0 ? 'var(--rose)' : 'var(--emerald)'}` }}>
+        <div className="glass-card-holo stats-card stagger-4" style={{ borderTop: `3px solid ${delayedBuses > 0 ? 'var(--rose)' : 'var(--emerald)'}` }}>
           <div className="stats-info">
-            <h4>Delayed Buses</h4>
-            <h2 style={{ color: delayedBuses > 0 ? 'var(--rose)' : 'var(--emerald)' }}>{delayedBuses}</h2>
-            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginTop: '4px' }}>{delayedBuses === 0 ? '🟢 All routes on time' : '🔴 Require attention'}</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span className="radar-beacon">
+                <span className={`radar-beacon-dot ${delayedBuses > 0 ? 'rose' : ''}`} />
+              </span>
+              <h4 style={{ margin: 0 }}>Delayed Buses</h4>
+            </div>
+            <h2 style={{ color: delayedBuses > 0 ? 'var(--rose)' : 'var(--emerald)', marginTop: 8 }} className="telemetry-mono">
+              {delayedBuses}
+            </h2>
+            <div style={{ fontSize: '0.72rem', color: delayedBuses > 0 ? 'var(--rose)' : 'var(--emerald)', marginTop: '4px', fontWeight: 600 }}>
+              {delayedBuses === 0 ? '🟢 All routes nominal' : '⚠️ Attention required'}
+            </div>
           </div>
-          <div className="stats-icon" style={{ background: delayedBuses > 0 ? 'var(--rose-soft)' : 'var(--emerald-soft)', color: delayedBuses > 0 ? 'var(--rose)' : 'var(--emerald)', width: 56, height: 56, borderRadius: 16, boxShadow: `0 6px 18px ${delayedBuses > 0 ? 'var(--rose-glow)' : 'var(--emerald-glow)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div className="stats-icon animate-float" style={{ 
+            animationDelay: '1.8s',
+            background: delayedBuses > 0 ? 'var(--rose-soft)' : 'var(--emerald-soft)', 
+            color: delayedBuses > 0 ? 'var(--rose)' : 'var(--emerald)', 
+            width: 56, height: 56, borderRadius: 16, 
+            boxShadow: `0 6px 18px ${delayedBuses > 0 ? 'var(--rose-glow)' : 'var(--emerald-glow)'}`, 
+            display: 'flex', alignItems: 'center', justifyContent: 'center' 
+          }}>
             <AlertTriangle size={24} />
           </div>
         </div>
@@ -189,15 +237,18 @@ const DashboardView = ({ setCurrentView }) => {
       <div className="two-col-grid">
         
         {/* Boarding Activity Chart */}
-        <div className="glass-card" style={{ display: 'flex', flexDirection: 'column', borderTop: '2px solid var(--primary)' }}>
-          <div className="glass-card-header">
-            <h3 className="glass-card-title">
-              <span style={{ background: 'var(--primary-soft)', padding: '6px 8px', borderRadius: 10, display: 'flex' }}>
+        <div className="glass-card-holo" style={{ display: 'flex', flexDirection: 'column', borderTop: '3px solid var(--primary)', padding: '24px' }}>
+          <div className="glass-card-header" style={{ marginBottom: 16 }}>
+            <h3 className="glass-card-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ background: 'var(--primary-soft)', padding: '8px', borderRadius: 12, display: 'flex', boxShadow: '0 4px 12px var(--primary-glow)' }}>
                 <Play size={16} style={{ color: 'var(--primary)' }} />
               </span>
               Daily Boarding Load Profile
             </h3>
-            <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)', background: 'var(--bg-tertiary)', padding: '4px 10px', borderRadius: 99 }}>Real-Time vs AI Estimation</span>
+            <span className="badge-live-cyber">
+              <span className="radar-beacon-dot" style={{ width: 6, height: 6 }} />
+              Real-Time Telemetry
+            </span>
           </div>
           <div style={{ flex: 1, minHeight: '300px' }}>
             <Line data={hourlyData} options={chartOptions} />
@@ -205,19 +256,20 @@ const DashboardView = ({ setCurrentView }) => {
         </div>
 
         {/* Live System Alerts Feed */}
-        <div className="glass-card" style={{ display: 'flex', flexDirection: 'column', borderTop: '2px solid var(--rose)' }}>
-          <div className="glass-card-header">
-            <h3 className="glass-card-title">
-              <span style={{ background: 'var(--rose-soft)', padding: '6px 8px', borderRadius: 10, display: 'flex' }}>
+        <div className="glass-card-holo" style={{ display: 'flex', flexDirection: 'column', borderTop: '3px solid var(--rose)', padding: '24px' }}>
+          <div className="glass-card-header" style={{ marginBottom: 16 }}>
+            <h3 className="glass-card-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ background: 'var(--rose-soft)', padding: '8px', borderRadius: 12, display: 'flex', boxShadow: '0 4px 12px var(--rose-glow)' }}>
                 <AlertTriangle size={16} style={{ color: 'var(--rose)' }} />
               </span>
-              Dispatch Alerts
+              Live Dispatch Alerts
             </h3>
-            <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px', background: 'var(--bg-tertiary)', padding: '4px 10px', borderRadius: 99 }}>
-              <span className="pulse-green" style={{ width: 6, height: 6 }}></span> Live
+            <span className="badge-live-cyber" style={{ background: 'var(--rose-soft)', borderColor: 'rgba(239,68,68,0.3)', color: 'var(--rose)' }}>
+              <span className="radar-beacon-dot rose" style={{ width: 6, height: 6 }} />
+              Active Feed
             </span>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', overflowY: 'auto', maxHeight: '320px', paddingRight: '4px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', overflowY: 'auto', maxHeight: '320px', paddingRight: '4px' }}>
             {alerts.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '24px 0', fontSize: '0.85rem', color: 'var(--text-muted)' }}>No alerts logged today.</div>
             ) : (
@@ -228,21 +280,28 @@ const DashboardView = ({ setCurrentView }) => {
                 const s = softs[alert.type] || softs.info;
                 return (
                   <div key={alert.id} style={{
-                    padding: '11px 14px', borderRadius: '13px',
-                    background: s, borderLeft: `3px solid ${c}`,
+                    padding: '12px 16px', borderRadius: '14px',
+                    background: s, borderLeft: `4px solid ${c}`,
                     display: 'flex', flexDirection: 'column', gap: '4px',
-                    transition: 'transform 0.15s ease',
+                    transition: 'all 0.2s ease',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.03)'
                   }}
-                    onMouseEnter={e => e.currentTarget.style.transform = 'translateX(3px)'}
-                    onMouseLeave={e => e.currentTarget.style.transform = 'translateX(0)'}
+                    onMouseEnter={e => {
+                      e.currentTarget.style.transform = 'translateX(4px)';
+                      e.currentTarget.style.boxShadow = '0 6px 16px rgba(0,0,0,0.08)';
+                    }}
+                    onMouseLeave={e => {
+                      e.currentTarget.style.transform = 'translateX(0)';
+                      e.currentTarget.style.boxShadow = '0 2px 8px rgba(0,0,0,0.03)';
+                    }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '0.7rem', fontWeight: 800, color: c, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 800, color: c, textTransform: 'uppercase', letterSpacing: '0.6px' }}>
                         {alert.type.toUpperCase()} ALERT
                       </span>
-                      <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>{alert.time}</span>
+                      <span className="telemetry-mono" style={{ fontSize: '0.66rem', color: 'var(--text-muted)' }}>{alert.time}</span>
                     </div>
-                    <p style={{ fontSize: '0.8rem', color: 'var(--text-primary)', margin: 0, lineHeight: 1.4 }}>{alert.message}</p>
+                    <p style={{ fontSize: '0.82rem', color: 'var(--text-primary)', margin: 0, lineHeight: 1.45 }}>{alert.message}</p>
                   </div>
                 );
               })

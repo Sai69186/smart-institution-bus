@@ -5,6 +5,7 @@ import {
   ArrowRight, History, CheckCircle, Wifi, Brain
 } from 'lucide-react';
 import StudentBusMap from './StudentBusMap';
+import SmartBoardingRecommendation from './SmartBoardingRecommendation';
 import { minsToTime, weatherDelayMins } from '../utils/studentHelpers';
 
 const StudentDashboardView = ({ setCurrentView }) => {
@@ -168,6 +169,9 @@ const StudentDashboardView = ({ setCurrentView }) => {
           <div className="stats-icon emerald-light"><Clock size={24} /></div>
         </div>
       </div>
+
+      {/* ── Real-Time LLM Smart Boarding Decision Advisory ── */}
+      <SmartBoardingRecommendation studentId={myStudent.studentId || myStudent.id} />
 
       <div className="two-col-grid">
         <div className="glass-card" style={{ padding: 18 }}>

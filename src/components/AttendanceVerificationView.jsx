@@ -1,6 +1,7 @@
 import React, { useContext, useState, useEffect, useCallback } from 'react';
 import { AppContext } from '../context/AppContext';
 import { QrCode, CreditCard, Scan, CheckCircle, Clock, Search, RefreshCw } from 'lucide-react';
+import StudentBusBoardingScene from './StudentBusBoardingScene';
 
 import { API_URL as API } from '../utils/config';
 
@@ -222,8 +223,11 @@ const AttendanceVerificationView = () => {
       </div>
 
       {/* Verification Logs / History */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
         
+        {/* Animated Student Boarding Live Simulation */}
+        <StudentBusBoardingScene isLoggingIn={isScanning} />
+
         {/* Scan Result Dialog */}
         {scanResult && (
           <div className="glass-card" style={{ borderLeft: '4px solid var(--emerald)', background: 'rgba(16, 185, 129, 0.04)' }}>

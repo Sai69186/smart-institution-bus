@@ -17,6 +17,7 @@ const Institution = require('../models/Institution');
 const User        = require('../models/User');
 const Bus         = require('../models/Bus');
 const Student     = require('../models/Student');
+const Attendance  = require('../models/Attendance');
 const {
   protect,
   superAdminOnly,
@@ -210,13 +211,64 @@ router.put('/:id/status', protect, superAdminOnly, async (req, res) => {
 router.get('/:id/stats', protect, blockCrossInstitution, async (req, res) => {
   try {
     const id = req.params.id;
-    const [busCount, studentCount, driverCount, adminCount] = await Promise.all([
-      Bus.countDocuments({ institutionId: id }),
+    const today = new Date().toISOString().split('T')[0];
+
+    const [
+      buses,
+      studentCount,
+      driverUsers,
+      adminCount,
+      boardedCount,
+      absentCount,
+    ] = await Promise.all([
+      Bus.find({ institutionId: id }).select('busNumber driverId driverName route capacity occupied status speed nextStop etaToNextStop remainingStops fuel driverRiskScore').lean(),
       Student.countDocuments({ institutionId: id }),
-      User.countDocuments({ institutionId: id, role: 'driver' }),
+      User.find({ institutionId: id, role: 'driver' }).select('_id name email phone busId').lean(),
       User.countDocuments({ institutionId: id, role: 'institution_admin' }),
+      Attendance.countDocuments({ institutionId: id, date: today, status: 'Boarded' }),
+      Attendance.countDocuments({ institutionId: id, date: today, status: 'Absent' }),
     ]);
-    res.json({ institutionId: id, busCount, studentCount, driverCount, adminCount });
+
+    const busCount = buses.length;
+    const activeBuses = buses.filter(b => b.status === 'On Route' || (b.speed && b.speed > 0)).length;
+    const standbyBuses = buses.filter(b => b.status === 'Standby').length;
+    const delayedBuses = buses.filter(b => b.status === 'Delayed').length;
+    const emergencyBuses = buses.filter(b => b.status === 'Emergency' || b.status === 'Towed').length;
+
+    let totalCapacity = 0;
+    let totalOccupied = 0;
+    buses.forEach(b => {
+      totalCapacity += (b.capacity || 50);
+      totalOccupied += (b.occupied || 0);
+    });
+
+    const driverCount = driverUsers.length;
+    const assignedDrivers = driverUsers.filter(d => d.busId).length;
+    const unassignedDrivers = driverCount - assignedDrivers;
+
+    const occupancyRate = totalCapacity > 0 ? Math.round((totalOccupied / totalCapacity) * 100) : 0;
+    const boardingAttendanceRate = studentCount > 0 ? Math.round((boardedCount / studentCount) * 100) : 0;
+
+    res.json({
+      institutionId: id,
+      busCount,
+      activeBuses,
+      standbyBuses,
+      delayedBuses,
+      emergencyBuses,
+      studentCount,
+      driverCount,
+      assignedDrivers,
+      unassignedDrivers,
+      adminCount,
+      totalCapacity,
+      totalOccupied,
+      occupancyRate,
+      boardedToday: boardedCount,
+      absentToday: absentCount,
+      boardingAttendanceRate,
+      liveFleet: buses,
+    });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -258,8 +310,6 @@ router.post('/:id/admins', protect, superAdminOnly, async (req, res) => {
     res.status(500).json({ message: err.message });
   }
 });
-
-module.exports = router;
 
 // ── PUT /api/institutions/me/academic-period ──────────────────────────────────
 // Institution admin sets the academic calendar period for their institution.
@@ -318,3 +368,257 @@ router.put('/me/academic-period', protect, async (req, res) => {
     res.status(500).json({ message: err.message });
   }
 });
+
+// ==============================================================================
+// ── 🤖 SUPER ADMIN AI AUTOMATION & COPILOT ENDPOINTS ──────────────────────────
+// ==============================================================================
+
+const superAdminAiService = require('../services/transit/superAdminAiService');
+
+// ── POST /api/institutions/ai/parse ───────────────────────────────────────────
+// Extracts structured institution data from free-form natural language prompt
+router.post('/ai/parse', protect, superAdminOnly, async (req, res) => {
+  try {
+    const { prompt } = req.body;
+    if (!prompt || typeof prompt !== 'string') {
+      return res.status(400).json({ message: 'Prompt text is required.' });
+    }
+
+    const parsed = await superAdminAiService.parseInstitutionPrompt(prompt);
+    res.json({ success: true, data: parsed });
+  } catch (err) {
+    res.status(500).json({ message: 'AI parsing failed.', error: err.message });
+  }
+});
+
+// ── POST /api/institutions/ai/batch-parse ─────────────────────────────────────
+// Extracts multiple institution setups from pasted bulk text/table
+router.post('/ai/batch-parse', protect, superAdminOnly, async (req, res) => {
+  try {
+    const { rawText } = req.body;
+    if (!rawText || typeof rawText !== 'string') {
+      return res.status(400).json({ message: 'rawText is required for batch parsing.' });
+    }
+
+    const institutions = await superAdminAiService.parseBatchInstitutions(rawText);
+    res.json({ success: true, institutions });
+  } catch (err) {
+    res.status(500).json({ message: 'Batch AI parsing failed.', error: err.message });
+  }
+});
+
+// ── POST /api/institutions/ai/auto-provision ──────────────────────────────────
+// Automatically provisions Institution + Admin + Starter Fleet & Drivers
+router.post('/ai/auto-provision', protect, superAdminOnly, async (req, res) => {
+  try {
+    const {
+      name, address = '', city = '', state = '', contactEmail = '',
+      contactPhone = '', campusLat = 16.2334, campusLng = 80.5507,
+      campusName = 'Main Campus',
+      adminName, adminEmail, adminPassword,
+      provisionStarterFleet = true,
+      starterFleetCount = 3,
+      starterRoutes = [],
+    } = req.body;
+
+    if (!name || !adminName || !adminEmail || !adminPassword) {
+      return res.status(400).json({ message: 'name, adminName, adminEmail, adminPassword are required.' });
+    }
+
+    // Check admin email uniqueness
+    const emailTaken = await User.findOne({ email: adminEmail.toLowerCase() });
+    if (emailTaken) {
+      return res.status(409).json({ message: `Admin email "${adminEmail}" is already registered.` });
+    }
+
+    // 1. Create Institution
+    const institution = await Institution.create({
+      name,
+      address,
+      city,
+      state,
+      contactEmail,
+      contactPhone,
+      campusLat: parseFloat(campusLat) || null,
+      campusLng: parseFloat(campusLng) || null,
+      campusName,
+      createdBy: req.user._id,
+      status: 'active',
+    });
+
+    // 2. Create Institution Admin User
+    const admin = await User.create({
+      name: adminName,
+      email: adminEmail.toLowerCase(),
+      password: adminPassword,
+      role: 'institution_admin',
+      institutionId: institution._id,
+      mustChangePassword: true,
+    });
+
+    // 3. Auto-provision Starter Fleet & Drivers if enabled
+    const createdBuses = [];
+    const createdDrivers = [];
+
+    if (provisionStarterFleet) {
+      const fleetSize = Math.max(1, Math.min(10, parseInt(starterFleetCount, 10) || 3));
+      const shortCode = (name.replace(/[^a-zA-Z]/g, '').slice(0, 4).toUpperCase() || 'BUS');
+      const slug = name.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8);
+
+      for (let i = 1; i <= fleetSize; i++) {
+        const busNum = `${shortCode}-${String(i).padStart(2, '0')}`;
+        const driverEmail = `driver${i}.${slug}@campus.bus.internal`;
+        const driverPass = `Driver@${new Date().getFullYear()}!`;
+
+        // Check if driver email exists or make unique
+        let existingDriver = await User.findOne({ email: driverEmail });
+        let driverUser;
+        if (!existingDriver) {
+          driverUser = await User.create({
+            name: `Driver ${i} (${shortCode})`,
+            email: driverEmail,
+            password: driverPass,
+            role: 'driver',
+            institutionId: institution._id,
+            phone: `+91 90000000${String(i).padStart(2, '0')}`,
+          });
+          createdDrivers.push({
+            name: driverUser.name,
+            email: driverUser.email,
+            password: driverPass,
+            role: 'driver',
+          });
+        } else {
+          driverUser = existingDriver;
+        }
+
+        // Generate sample route stops
+        const routeData = starterRoutes && starterRoutes[i - 1] ? starterRoutes[i - 1] : null;
+        const routeName = routeData?.routeName || `Route ${i} — ${city || 'City'} to ${campusName}`;
+        const stops = routeData?.stops && routeData.stops.length > 0
+          ? routeData.stops
+          : [`${city || 'City'} Central Hub`, `Junction ${i}`, `Sub-Station ${i}`, `${campusName} Main Gate`];
+
+        // Create Bus
+        const bus = await Bus.create({
+          institutionId: institution._id,
+          busNumber: busNum,
+          route: routeName,
+          capacity: 50,
+          occupied: 0,
+          driverId: driverUser._id,
+          driverName: driverUser.name,
+          gpsLat: (parseFloat(campusLat) || 16.23) + (i * 0.008),
+          gpsLng: (parseFloat(campusLng) || 80.55) + (i * 0.008),
+          status: 'Standby',
+          speed: 0,
+          fuel: 100,
+          stopSequence: stops,
+          startingPoint: stops[0],
+          nextStop: stops[1] || stops[0],
+        });
+
+        // Link driver back to bus
+        driverUser.busId = bus._id;
+        await driverUser.save();
+
+        createdBuses.push({
+          busNumber: bus.busNumber,
+          route: bus.route,
+          driverName: bus.driverName,
+          capacity: bus.capacity,
+          stopsCount: stops.length,
+        });
+      }
+    }
+
+    res.status(201).json({
+      success: true,
+      message: `Institution "${institution.name}" auto-provisioned successfully.`,
+      institution,
+      admin: {
+        id: admin._id,
+        name: admin.name,
+        email: admin.email,
+        temporaryPassword: adminPassword,
+        role: admin.role,
+      },
+      starterFleet: {
+        totalBuses: createdBuses.length,
+        buses: createdBuses,
+        drivers: createdDrivers,
+      },
+    });
+  } catch (err) {
+    console.error('[ai/auto-provision] Error:', err);
+    res.status(500).json({ message: 'Auto-provisioning failed.', error: err.message });
+  }
+});
+
+// ── POST /api/institutions/ai/copilot ─────────────────────────────────────────
+// Autonomous Super Admin copilot assistant for audit, analytics, and instant actions
+router.post('/ai/copilot', protect, superAdminOnly, async (req, res) => {
+  try {
+    const { message, history = [] } = req.body;
+    if (!message || typeof message !== 'string') {
+      return res.status(400).json({ message: 'Message is required.' });
+    }
+
+    // Build platform live snapshot
+    const institutions = await Institution.find().lean();
+    const instWithCounts = await Promise.all(
+      institutions.map(async (inst) => {
+        const [busCount, studentCount] = await Promise.all([
+          Bus.countDocuments({ institutionId: inst._id }),
+          Student.countDocuments({ institutionId: inst._id }),
+        ]);
+        return {
+          name: inst.name,
+          city: inst.city,
+          status: inst.status,
+          busCount,
+          studentCount,
+        };
+      })
+    );
+
+    const totalInstitutions = institutions.length;
+    const activeCount = institutions.filter(i => i.status === 'active').length;
+    const inactiveCount = institutions.filter(i => i.status === 'inactive').length;
+    const suspendedCount = institutions.filter(i => i.status === 'suspended').length;
+    const totalBuses = instWithCounts.reduce((sum, i) => sum + (i.busCount || 0), 0);
+    const totalStudents = instWithCounts.reduce((sum, i) => sum + (i.studentCount || 0), 0);
+    const zeroFleetCount = instWithCounts.filter(i => i.busCount === 0).length;
+
+    const platformSummary = {
+      totalInstitutions,
+      activeCount,
+      inactiveCount,
+      suspendedCount,
+      totalBuses,
+      totalStudents,
+      zeroFleetCount,
+      institutionList: instWithCounts.slice(0, 15),
+    };
+
+    const copilotResult = await superAdminAiService.processCopilotQuery({
+      message,
+      history,
+      platformSummary,
+    });
+
+    res.json({
+      success: true,
+      reply: copilotResult.reply,
+      meta: {
+        provider: copilotResult.provider,
+        latencyMs: copilotResult.latencyMs,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'Copilot query failed.', error: err.message });
+  }
+});
+
+module.exports = router;
+

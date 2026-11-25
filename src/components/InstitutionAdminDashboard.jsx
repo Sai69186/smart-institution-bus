@@ -2,14 +2,17 @@ import React, { useState, useEffect, useContext, useRef, useCallback } from 'rea
 import {
   Bus, Users, MapPin, Plus, Trash2, Edit3, RefreshCw,
   Upload, Download, CheckCircle, AlertTriangle, Settings,
-  BarChart2, Route, UserPlus, Save, Navigation
+  BarChart2, Route, UserPlus, Save, Navigation,
+  Activity, TrendingUp, Sparkles, Radio, ShieldCheck,
+  Calendar, Flame, ArrowRight, Clock, Wifi, WifiOff,
 } from 'lucide-react';
+import { io as socketIO } from 'socket.io-client';
 import { AppContext } from '../context/AppContext';
 import GeocodePicker from './GeocodePicker';
 import L from 'leaflet';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import { API_URL as API } from '../utils/config';
+import { API_URL as API, SOCKET_URL } from '../utils/config';
 
 // Fix Leaflet default icons
 delete L.Icon.Default.prototype._getIconUrl;
@@ -21,7 +24,399 @@ L.Icon.Default.mergeOptions({
 
 // ─── tab components ──────────────────────────────────────────────────────────
 
-const BusTab = ({ token, institutionId, triggerToast, onCountChange }) => {
+// ── 0. Dynamic Operations & KPI Overview Tab ──────────────────────────────────
+const OverviewTab = ({
+  token,
+  institutionId,
+  institution,
+  stats,
+  loadingStats,
+  fetchStats,
+  setCurrentView,
+  triggerToast,
+  updateAcademicPeriod,
+}) => {
+  const [updatingPeriod, setUpdatingPeriod] = useState(false);
+  const [selectedPeriod, setSelectedPeriod] = useState(institution?.academicPeriod || 'Regular Semester');
+
+  useEffect(() => {
+    if (institution?.academicPeriod) {
+      setSelectedPeriod(institution.academicPeriod);
+    }
+  }, [institution?.academicPeriod]);
+
+  const handlePeriodChange = async (period) => {
+    setSelectedPeriod(period);
+    setUpdatingPeriod(true);
+    try {
+      const res = await fetch(`${API}/institutions/me/academic-period`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ academicPeriod: period }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        triggerToast(`Academic calendar updated to "${period}". AI models recalibrated.`, 'success');
+        if (updateAcademicPeriod) updateAcademicPeriod(period);
+        fetchStats();
+      } else {
+        triggerToast(data.message || 'Failed to update academic period.', 'danger');
+      }
+    } catch (err) {
+      triggerToast(`Network error: ${err.message}`, 'danger');
+    } finally {
+      setUpdatingPeriod(false);
+    }
+  };
+
+  const occupancyRate = stats?.occupancyRate ?? 0;
+  const boardingRate = stats?.boardingAttendanceRate ?? 0;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      {/* ── Top Dynamic KPI Grid ── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+        
+        {/* Total Fleet & Active Motion */}
+        <div className="glass-card-holo stagger-1" style={{ padding: '18px 20px', borderTop: '3px solid var(--cyan)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span className="radar-beacon"><span className="radar-beacon-dot cyan" /></span>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+                  Fleet Operations
+                </span>
+              </div>
+              <div className="telemetry-mono" style={{ fontSize: '1.8rem', fontWeight: 900, color: 'var(--cyan)', marginTop: 4 }}>
+                {stats?.busCount ?? 0} <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)', fontWeight: 500 }}>buses</span>
+              </div>
+            </div>
+            <div className="animate-float" style={{ padding: 10, borderRadius: 12, background: 'rgba(6, 182, 212, 0.12)', boxShadow: '0 4px 14px var(--cyan-glow)' }}>
+              <Bus size={22} color="var(--cyan)" />
+            </div>
+          </div>
+          <div style={{ marginTop: 12, display: 'flex', gap: 8, fontSize: '0.75rem', flexWrap: 'wrap' }}>
+            <span style={{ color: 'var(--emerald)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span className="radar-beacon-dot" style={{ width: 6, height: 6 }} /> {stats?.activeBuses ?? 0} On Route
+            </span>
+            <span style={{ color: 'var(--text-muted)' }}>
+              ● {stats?.standbyBuses ?? 0} Standby
+            </span>
+            {(stats?.delayedBuses ?? 0) > 0 && (
+              <span style={{ color: 'var(--amber)', fontWeight: 700 }}>
+                ● {stats.delayedBuses} Delayed
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Live Seat Capacity & Occupancy */}
+        <div className="glass-card-holo stagger-2" style={{ padding: '18px 20px', borderTop: '3px solid var(--violet)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span className="radar-beacon"><span className="radar-beacon-dot" style={{ background: 'var(--violet)', boxShadow: '0 0 10px var(--violet)' }} /></span>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+                  Seat Occupancy
+                </span>
+              </div>
+              <div className="telemetry-mono" style={{ fontSize: '1.8rem', fontWeight: 900, color: 'var(--violet)', marginTop: 4 }}>
+                {occupancyRate}%
+              </div>
+            </div>
+            <div className="animate-float" style={{ animationDelay: '0.6s', padding: 10, borderRadius: 12, background: 'rgba(139, 92, 246, 0.12)', boxShadow: '0 4px 14px var(--violet-glow)' }}>
+              <TrendingUp size={22} color="var(--violet)" />
+            </div>
+          </div>
+          <div style={{ marginTop: 10 }}>
+            <div style={{ height: 6, width: '100%', background: 'var(--bg-tertiary)', borderRadius: 99, overflow: 'hidden' }}>
+              <div className="progress-bar-striped-flow" style={{ height: '100%', width: `${Math.min(100, occupancyRate)}%`, background: 'linear-gradient(90deg, var(--violet), var(--cyan))', borderRadius: 99 }} />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: 5 }}>
+              <span>{stats?.totalOccupied ?? 0} seats filled</span>
+              <span>{stats?.totalCapacity ?? 0} total capacity</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Student Enrollment & Boarding Rate */}
+        <div className="glass-card-holo stagger-3" style={{ padding: '18px 20px', borderTop: '3px solid var(--emerald)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span className="radar-beacon"><span className="radar-beacon-dot" /></span>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+                  Students & Attendance
+                </span>
+              </div>
+              <div className="telemetry-mono" style={{ fontSize: '1.8rem', fontWeight: 900, color: 'var(--emerald)', marginTop: 4 }}>
+                {stats?.studentCount ?? 0} <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)', fontWeight: 500 }}>enrolled</span>
+              </div>
+            </div>
+            <div className="animate-float" style={{ animationDelay: '1.2s', padding: 10, borderRadius: 12, background: 'rgba(16, 185, 129, 0.12)', boxShadow: '0 4px 14px var(--emerald-glow)' }}>
+              <Users size={22} color="var(--emerald)" />
+            </div>
+          </div>
+          <div style={{ marginTop: 12, display: 'flex', gap: 8, fontSize: '0.75rem', flexWrap: 'wrap' }}>
+            <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>
+              ✓ {stats?.boardedToday ?? 0} Boarded Today
+            </span>
+            <span style={{ color: 'var(--text-muted)' }}>
+              ({boardingRate}% turnout)
+            </span>
+          </div>
+        </div>
+
+        {/* Driver Coverage */}
+        <div className="glass-card-holo stagger-4" style={{ padding: '18px 20px', borderTop: '3px solid var(--amber)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span className="radar-beacon"><span className="radar-beacon-dot" style={{ background: 'var(--amber)', boxShadow: '0 0 10px var(--amber)' }} /></span>
+                <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+                  Driver Allocation
+                </span>
+              </div>
+              <div className="telemetry-mono" style={{ fontSize: '1.8rem', fontWeight: 900, color: 'var(--amber)', marginTop: 4 }}>
+                {stats?.driverCount ?? 0} <span style={{ fontSize: '0.9rem', color: 'var(--text-muted)', fontWeight: 500 }}>drivers</span>
+              </div>
+            </div>
+            <div className="animate-float" style={{ animationDelay: '1.8s', padding: 10, borderRadius: 12, background: 'rgba(245, 158, 11, 0.12)', boxShadow: '0 4px 14px var(--amber-glow)' }}>
+              <UserPlus size={22} color="var(--amber)" />
+            </div>
+          </div>
+          <div style={{ marginTop: 12, display: 'flex', gap: 8, fontSize: '0.75rem', flexWrap: 'wrap' }}>
+            <span style={{ color: 'var(--emerald)', fontWeight: 700 }}>
+              ● {stats?.assignedDrivers ?? 0} Assigned
+            </span>
+            {(stats?.unassignedDrivers ?? 0) > 0 && (
+              <span style={{ color: 'var(--amber)' }}>
+                ● {stats.unassignedDrivers} Unassigned
+              </span>
+            )}
+          </div>
+        </div>
+
+      </div>
+
+      {/* ── Middle Row: Academic Calendar Sync & Operational Quick Action Bar ── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14 }}>
+        
+        {/* Academic Calendar Control Card */}
+        <div className="glass-card-holo" style={{ padding: 22 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ background: 'var(--violet-soft)', padding: 6, borderRadius: 8 }}>
+                <Calendar size={18} style={{ color: 'var(--violet)' }} />
+              </div>
+              <h4 style={{ margin: 0, fontWeight: 800, fontSize: '0.95rem' }}>
+                Academic Calendar & AI Demand Sync
+              </h4>
+            </div>
+            <span className="badge-live-cyber">
+              AI Recalibration Ready
+            </span>
+          </div>
+
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: '0 0 14px' }}>
+            Select the active academic period. Boarding predictions and heuristic fleet allocations recalibrate automatically.
+          </p>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {['Regular Semester', 'Exam Week', 'Holidays'].map((period) => {
+              const active = selectedPeriod === period;
+              return (
+                <button
+                  key={period}
+                  onClick={() => handlePeriodChange(period)}
+                  disabled={updatingPeriod}
+                  style={{
+                    flex: 1,
+                    minWidth: 100,
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    border: active ? '1px solid var(--violet)' : '1px solid rgba(255,255,255,0.08)',
+                    background: active ? 'rgba(139, 92, 246, 0.2)' : 'rgba(255,255,255,0.03)',
+                    color: active ? '#fff' : 'var(--text-muted)',
+                    fontWeight: active ? 800 : 500,
+                    fontSize: '0.78rem',
+                    cursor: 'pointer',
+                    transition: 'all 0.2s ease',
+                  }}
+                >
+                  {period === 'Regular Semester' && '📚 '}
+                  {period === 'Exam Week' && '📝 '}
+                  {period === 'Holidays' && '🏖️ '}
+                  {period}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Quick Launchpad */}
+        <div className="glass-card" style={{ padding: 20 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+            <Flame size={18} style={{ color: 'var(--cyan)' }} />
+            <h4 style={{ margin: 0, fontWeight: 800, fontSize: '0.95rem' }}>
+              Transit Management Launchpad
+            </h4>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            {[
+              { label: 'AI Transit Assistant', view: 'ai-assistant', icon: <Sparkles size={14} color="var(--violet)" /> },
+              { label: 'Live Fleet Tracking', view: 'live-tracking', icon: <Radio size={14} color="var(--cyan)" /> },
+              { label: 'Route Optimization', view: 'route-optimization', icon: <Route size={14} color="var(--emerald)" /> },
+              { label: 'Safety Risk Monitor', view: 'safety-risk', icon: <ShieldCheck size={14} color="var(--rose)" /> },
+            ].map((btn) => (
+              <button
+                key={btn.view}
+                className="btn btn-secondary"
+                onClick={() => setCurrentView && setCurrentView(btn.view)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'flex-start',
+                  gap: 8,
+                  fontSize: '0.78rem',
+                  padding: '9px 12px',
+                }}
+              >
+                {btn.icon}
+                <span>{btn.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+      </div>
+
+      {/* ── Live Fleet Telemetry Table ── */}
+      <div className="glass-card" style={{ padding: 20 }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Activity size={18} style={{ color: 'var(--emerald)' }} />
+            <h4 style={{ margin: 0, fontWeight: 800, fontSize: '0.98rem' }}>
+              Live Fleet Telemetry & Occupancy Status
+            </h4>
+          </div>
+          <button
+            className="btn btn-secondary"
+            onClick={fetchStats}
+            disabled={loadingStats}
+            style={{ fontSize: '0.75rem', padding: '5px 10px' }}
+          >
+            <RefreshCw size={12} className={loadingStats ? 'animate-spin' : ''} style={{ marginRight: 5 }} />
+            Live Sync
+          </button>
+        </div>
+
+        {(!stats?.liveFleet || stats.liveFleet.length === 0) ? (
+          <div style={{ textAlign: 'center', padding: 30, color: 'var(--text-muted)', fontSize: '0.85rem' }}>
+            No buses registered in this institution yet. Use the <strong>Fleet / Buses</strong> tab to add buses or auto-provision starter routes.
+          </div>
+        ) : (
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+              <thead>
+                <tr style={{ borderBottom: '2px solid var(--border)' }}>
+                  {['Bus #', 'Route', 'Driver', 'Status', 'Speed', 'Seat Occupancy', 'Next Stop / ETA'].map((h) => (
+                    <th
+                      key={h}
+                      style={{
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        fontWeight: 700,
+                        color: 'var(--text-muted)',
+                        fontSize: '0.72rem',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.4px',
+                      }}
+                    >
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {stats.liveFleet.map((b) => {
+                  const cap = b.capacity || 50;
+                  const occ = b.occupied || 0;
+                  const pct = Math.round((occ / cap) * 100);
+                  const statusColors = {
+                    'On Route': 'var(--emerald)',
+                    'Standby': 'var(--text-muted)',
+                    'Delayed': 'var(--amber)',
+                    'Emergency': 'var(--rose)',
+                    'Towed': 'var(--rose)',
+                  };
+                  const color = statusColors[b.status] || 'var(--cyan)';
+
+                  return (
+                    <tr key={b._id || b.busNumber} style={{ borderBottom: '1px solid var(--border)' }}>
+                      <td style={{ padding: '10px 10px', fontWeight: 800, color: 'var(--cyan)' }}>
+                        {b.busNumber}
+                      </td>
+                      <td style={{ padding: '10px 10px', color: 'var(--text-primary)', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {b.route || '—'}
+                      </td>
+                      <td style={{ padding: '10px 10px', color: 'var(--text-muted)' }}>
+                        {b.driverName || 'Unassigned'}
+                      </td>
+                      <td style={{ padding: '10px 10px' }}>
+                        <span
+                          style={{
+                            background: `${color}1a`,
+                            color,
+                            padding: '2px 8px',
+                            borderRadius: 99,
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                          }}
+                        >
+                          <span style={{ width: 6, height: 6, borderRadius: '50%', background: color }} />
+                          {b.status}
+                        </span>
+                      </td>
+                      <td style={{ padding: '10px 10px', fontWeight: 600 }}>
+                        {b.speed || 0} <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>km/h</span>
+                      </td>
+                      <td style={{ padding: '10px 10px', minWidth: 130 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.7rem', color: 'var(--text-muted)', marginBottom: 3 }}>
+                          <span>{occ}/{cap} seats</span>
+                          <span>{pct}%</span>
+                        </div>
+                        <div style={{ height: 5, width: '100%', background: 'rgba(255,255,255,0.08)', borderRadius: 3, overflow: 'hidden' }}>
+                          <div style={{ height: '100%', width: `${Math.min(100, pct)}%`, background: pct > 85 ? 'var(--rose)' : 'var(--emerald)', borderRadius: 3 }} />
+                        </div>
+                      </td>
+                      <td style={{ padding: '10px 10px' }}>
+                        <div style={{ fontWeight: 600 }}>{b.nextStop || '—'}</div>
+                        {b.etaToNextStop > 0 && (
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                            ETA ~{b.etaToNextStop} mins
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const BusTab = ({ token, institutionId, triggerToast, onCountChange, onRouteOptimized }) => {
   const [buses, setBuses]       = useState([]);
   const [loading, setLoading]   = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -110,8 +505,10 @@ const BusTab = ({ token, institutionId, triggerToast, onCountChange }) => {
       const res  = await fetch(`${API}/buses/${busNumber}/optimize`, { method:'POST', headers: hdr });
       const data = await res.json();
       if (!res.ok) { triggerToast(data.message, 'danger'); return; }
-      triggerToast(`Route optimized! Saved ${((data.before?.length || 0))} stops in best order.`, 'success');
+      triggerToast(`✅ Route optimized — ${busNumber} stops reordered for shortest distance.`, 'success');
       fetchBuses();
+      // Notify parent so Overview KPIs + live fleet telemetry table refresh too
+      if (onRouteOptimized) onRouteOptimized();
     } catch { triggerToast('Optimization failed.', 'danger'); }
   };
 
@@ -714,35 +1111,224 @@ const DriversTab = ({ token, institutionId, triggerToast, onCountChange }) => {
 
 // ─── Main component ────────────────────────────────────────────────────────────
 const InstitutionAdminDashboard = ({ setCurrentView }) => {
-  const { currentUser, triggerToast, fetchInstitutionCampus, buses } = useContext(AppContext);
+  const { currentUser, triggerToast, fetchInstitutionCampus, buses, fetchBuses, updateAcademicPeriod } = useContext(AppContext);
   const token         = currentUser?.token;
   const institutionId = currentUser?.institutionId;
 
-  const [tab, setTab]           = useState('buses');
+  const [tab, setTab]           = useState('overview');
   const [institution, setInst]  = useState(null);
-  // Live counts — updated as tabs load data
+  const [stats, setStats]       = useState(null);
+  const [loadingStats, setLoadingStats] = useState(false);
+
+  // Live fleet — maintained locally so Socket.io patches apply instantly
+  // without waiting for the next fetchStats poll
+  const [liveFleet, setLiveFleet] = useState([]);
+  const [socketConnected, setSocketConnected] = useState(false);
+
+  // Live counts — updated immediately from live stats
   const [liveCounts, setLiveCounts] = useState({ buses: null, students: null, drivers: null });
 
-  const hdr = { Authorization:`Bearer ${token}`, 'Content-Type':'application/json' };
+  const hdr = useCallback(() => ({
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  }), [token]);
 
-  const loadInstitution = () => {
+  const loadInstitution = useCallback(() => {
     if (!institutionId) return;
-    fetch(`${API}/institutions/${institutionId}`, { headers: hdr })
+    fetch(`${API}/institutions/${institutionId}`, { headers: hdr() })
       .then(r => r.json())
       .then(d => setInst(d))
       .catch(() => {});
-  };
+  }, [institutionId, token]);
 
-  useEffect(() => { loadInstitution(); }, [institutionId]);
+  const fetchStats = useCallback(async () => {
+    if (!institutionId) return;
+    setLoadingStats(true);
+    try {
+      const [statsRes, busRes] = await Promise.all([
+        fetch(`${API}/institutions/${institutionId}/stats`, { headers: hdr() }),
+        fetch(`${API}/buses`,                               { headers: hdr() }),
+      ]);
+      if (statsRes.ok) {
+        const data = await statsRes.json();
+        setStats(data);
+        setLiveCounts({ buses: data.busCount, students: data.studentCount, drivers: data.driverCount });
+      }
+      if (busRes.ok) {
+        const busData = await busRes.json();
+        setLiveFleet(busData);
+      }
+    } catch { /* keep existing */ }
+    finally { setLoadingStats(false); }
+  }, [institutionId, token]);
 
-  // Update live counts whenever buses context changes
+  // ── Initial load ─────────────────────────────────────────────────────────
+  useEffect(() => {
+    loadInstitution();
+    fetchStats();
+  }, [institutionId]);
+
+  // ── Auto-poll every 30 s ──────────────────────────────────────────────────
+  useEffect(() => {
+    if (!institutionId) return;
+    const id = setInterval(fetchStats, 30_000);
+    return () => clearInterval(id);
+  }, [fetchStats]);
+
+  // ── Sync liveFleet count to liveCounts.buses whenever fleet changes ───────
+  useEffect(() => {
+    if (liveFleet.length > 0) {
+      setLiveCounts(prev => ({ ...prev, buses: liveFleet.length }));
+    }
+  }, [liveFleet.length]);
+
+  // Also keep liveCounts.buses in sync with AppContext buses (for other views)
   useEffect(() => {
     if (buses?.length > 0) {
       setLiveCounts(prev => ({ ...prev, buses: buses.length }));
     }
   }, [buses?.length]);
 
+  // ── Socket.io real-time subscription ─────────────────────────────────────
+  // Subscribes to institution room for GPS updates, status changes, trip events,
+  // attendance boardings, and cluster allocation completions.
+  // Patches liveFleet and stats counters in-place so the UI updates instantly.
+  useEffect(() => {
+    if (!token || !institutionId) return;
+
+    const socket = socketIO(SOCKET_URL, {
+      transports: ['polling', 'websocket'],
+      auth: { token },
+      reconnectionDelay: 3000,
+      reconnectionDelayMax: 10000,
+      reconnectionAttempts: 10,
+      timeout: 10000,
+    });
+
+    socket.on('connect', () => {
+      setSocketConnected(true);
+      socket.emit('join_institution', institutionId);
+      socket.emit('join_role', { role: currentUser?.role, institutionId });
+    });
+    socket.on('disconnect',    () => setSocketConnected(false));
+    socket.on('connect_error', () => setSocketConnected(false));
+
+    // ── GPS update — patch speed, status, nextStop, ETA, occupancy in table ─
+    socket.on('bus:gps_update', (update) => {
+      setLiveFleet(prev => prev.map(b =>
+        b.busNumber === update.busNumber
+          ? {
+              ...b,
+              status:        update.status,
+              speed:         update.speed,
+              occupied:      update.occupied ?? b.occupied,
+              nextStop:      update.nextStop,
+              etaToNextStop: update.etaToNextStop,
+              gpsLat:        update.gpsLat,
+              gpsLng:        update.gpsLng,
+              gpsUpdatedAt:  update.gpsUpdatedAt,
+            }
+          : b
+      ));
+    });
+
+    // ── Status/delay update ───────────────────────────────────────────────
+    socket.on('bus:status_update', (update) => {
+      setLiveFleet(prev => prev.map(b =>
+        b.busNumber === update.busNumber
+          ? { ...b, status: update.status, etaToNextStop: update.etaToNextStop }
+          : b
+      ));
+    });
+
+    // ── Trip ended — reset speed, clear nextStop ──────────────────────────
+    socket.on('bus:trip_ended', (update) => {
+      setLiveFleet(prev => prev.map(b =>
+        b.busNumber === update.busNumber
+          ? { ...b, status: 'Standby', speed: 0, etaToNextStop: 0, nextStop: '' }
+          : b
+      ));
+    });
+
+    // ── GPS went stale ────────────────────────────────────────────────────
+    socket.on('bus:gps_stale', (update) => {
+      setLiveFleet(prev => prev.map(b =>
+        b.busNumber === update.busNumber
+          ? { ...b, status: 'Standby', speed: 0 }
+          : b
+      ));
+    });
+
+    // ── Stop arrived — update nextStop ────────────────────────────────────
+    socket.on('bus:stop_arrived', (update) => {
+      setLiveFleet(prev => prev.map(b =>
+        b.busNumber === update.busNumber
+          ? { ...b, nextStop: update.nextStop }
+          : b
+      ));
+    });
+
+    // ── Attendance boarded — patch occupancy count live ───────────────────
+    socket.on('attendance:boarded', (data) => {
+      setLiveFleet(prev => prev.map(b =>
+        b.busNumber === data.busNumber
+          ? { ...b, occupied: data.occupied }
+          : b
+      ));
+      // Bump boarded count in stats
+      setStats(prev => prev ? {
+        ...prev,
+        boardedToday: (prev.boardedToday || 0) + 1,
+        boardingAttendanceRate: prev.studentCount
+          ? Math.round((((prev.boardedToday || 0) + 1) / prev.studentCount) * 100)
+          : prev.boardingAttendanceRate,
+      } : prev);
+    });
+
+    // ── Driver suspended — mark bus Standby in fleet table ───────────────
+    socket.on('bus:driver_suspended', (data) => {
+      setLiveFleet(prev => prev.map(b =>
+        b.busNumber === data.busNumber
+          ? { ...b, status: 'Standby', speed: 0 }
+          : b
+      ));
+    });
+
+    // ── Cluster allocation completed — full stats refresh ─────────────────
+    socket.on('allocation:cluster_complete', () => {
+      fetchStats();
+      fetchBuses();
+    });
+
+    return () => { socket.disconnect(); };
+  }, [token, institutionId]);
+
+  // ── Derive live KPI metrics directly from liveFleet (no extra fetch needed)
+  const derivedStats = useCallback(() => {
+    if (!liveFleet.length) return stats;
+    const activeBuses  = liveFleet.filter(b => b.status === 'On Route' || b.status === 'Delayed').length;
+    const standbyBuses = liveFleet.filter(b => b.status === 'Standby').length;
+    const delayedBuses = liveFleet.filter(b => b.status === 'Delayed').length;
+    let totalCapacity = 0, totalOccupied = 0;
+    liveFleet.forEach(b => { totalCapacity += b.capacity || 0; totalOccupied += b.occupied || 0; });
+    const occupancyRate = totalCapacity > 0 ? Math.round((totalOccupied / totalCapacity) * 100) : 0;
+    return {
+      ...(stats || {}),
+      busCount: liveFleet.length,
+      activeBuses,
+      standbyBuses,
+      delayedBuses,
+      totalCapacity,
+      totalOccupied,
+      occupancyRate,
+      liveFleet,
+    };
+  }, [liveFleet, stats]);
+
+  const mergedStats = derivedStats();
+
   const TABS = [
+    { id: 'overview', label: 'Overview & KPIs', icon: <Activity size={15} /> },
     { id: 'buses',    label: 'Fleet / Buses',   icon: <Bus size={15} /> },
     { id: 'students', label: 'Students',         icon: <Users size={15} /> },
     { id: 'drivers',  label: 'Drivers',          icon: <UserPlus size={15} /> },
@@ -775,15 +1361,21 @@ const InstitutionAdminDashboard = ({ setCurrentView }) => {
           </div>
           <div style={{ display: 'flex', gap: 14, flexShrink: 0 }}>
             {[
-              { label: 'Buses',    value: liveCounts.buses    ?? institution.busCount    ?? 0, color: 'var(--cyan)'    },
-              { label: 'Students', value: liveCounts.students ?? institution.studentCount ?? 0, color: 'var(--emerald)' },
-              { label: 'Drivers',  value: liveCounts.drivers  ?? '—',                          color: 'var(--primary)' },
+              { label: 'Buses',    value: liveCounts.buses    ?? mergedStats?.busCount     ?? 0, color: 'var(--cyan)'    },
+              { label: 'Students', value: liveCounts.students ?? mergedStats?.studentCount ?? 0, color: 'var(--emerald)' },
+              { label: 'Drivers',  value: liveCounts.drivers  ?? mergedStats?.driverCount  ?? '—', color: 'var(--primary)' },
             ].map(c => (
               <div key={c.label} style={{ textAlign: 'center' }}>
                 <div style={{ fontWeight: 800, color: c.color, fontSize: '0.9rem' }}>{c.value}</div>
                 <div style={{ fontSize: '0.62rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.4px' }}>{c.label}</div>
               </div>
             ))}
+          </div>
+          {/* Live socket indicator */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: '0.68rem', color: socketConnected ? 'var(--emerald)' : 'var(--text-muted)' }}>
+            {socketConnected
+              ? <><Wifi size={12} style={{ color: 'var(--emerald)' }} /> Live</>
+              : <><WifiOff size={12} /> Offline</>}
           </div>
           <span style={{
             padding: '2px 10px', borderRadius: 99, fontSize: '0.65rem', fontWeight: 700,
@@ -797,18 +1389,32 @@ const InstitutionAdminDashboard = ({ setCurrentView }) => {
       )}
 
       {/* Header */}
-      <div style={{ marginBottom: 20 }}>
-        <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Settings size={22} style={{ color: 'var(--violet)' }} />
-          {institution?.name || 'Institution Admin'} — Management
-        </h2>
-        <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-          All data shown is scoped exclusively to your institution.
-        </p>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <h2 style={{ margin: 0, fontSize: '1.4rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Settings size={22} style={{ color: 'var(--violet)' }} />
+            {institution?.name || 'Institution Admin'} — Operations Hub
+          </h2>
+          <p style={{ margin: '4px 0 0', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+            Live telemetric fleet & student dashboard scoped exclusively to your institution.
+          </p>
+        </div>
+        <button
+          className="btn btn-secondary"
+          onClick={() => {
+            loadInstitution();
+            fetchStats();
+            triggerToast('Dashboard metrics refreshed from live database.', 'info');
+          }}
+          disabled={loadingStats}
+        >
+          <RefreshCw size={14} className={loadingStats ? 'animate-spin' : ''} style={{ marginRight: 5 }} />
+          Refresh Live Data
+        </button>
       </div>
 
       {/* Tabs */}
-      <div style={{ display: 'flex', gap: 4, marginBottom: 20, borderBottom: '2px solid var(--border)', paddingBottom: 0 }}>
+      <div style={{ display: 'flex', gap: 4, marginBottom: 20, borderBottom: '2px solid var(--border)', paddingBottom: 0, overflowX: 'auto' }}>
         {TABS.map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
             style={{
@@ -817,6 +1423,7 @@ const InstitutionAdminDashboard = ({ setCurrentView }) => {
               color: tab === t.id ? 'var(--violet)' : 'var(--text-muted)',
               borderBottom: tab === t.id ? '2px solid var(--violet)' : '2px solid transparent',
               display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.88rem', marginBottom: '-2px',
+              whiteSpace: 'nowrap',
             }}>
             {t.icon}{t.label}
           </button>
@@ -824,17 +1431,39 @@ const InstitutionAdminDashboard = ({ setCurrentView }) => {
       </div>
 
       {/* Tab content */}
+      {tab === 'overview' && (
+        <OverviewTab
+          token={token}
+          institutionId={institutionId}
+          institution={institution}
+          stats={stats}
+          loadingStats={loadingStats}
+          fetchStats={fetchStats}
+          setCurrentView={setCurrentView}
+          triggerToast={triggerToast}
+          updateAcademicPeriod={updateAcademicPeriod}
+        />
+      )}
       {tab === 'buses' && (
         <BusTab token={token} institutionId={institutionId} triggerToast={triggerToast}
-          onCountChange={n => setLiveCounts(prev => ({ ...prev, buses: n }))} />
+          onCountChange={n => {
+            setLiveCounts(prev => ({ ...prev, buses: n }));
+            fetchStats();
+          }} />
       )}
       {tab === 'students' && (
         <StudentsTab token={token} institutionId={institutionId} triggerToast={triggerToast}
-          onCountChange={n => setLiveCounts(prev => ({ ...prev, students: n }))} />
+          onCountChange={n => {
+            setLiveCounts(prev => ({ ...prev, students: n }));
+            fetchStats();
+          }} />
       )}
       {tab === 'drivers' && (
         <DriversTab token={token} institutionId={institutionId} triggerToast={triggerToast}
-          onCountChange={n => setLiveCounts(prev => ({ ...prev, drivers: n }))} />
+          onCountChange={n => {
+            setLiveCounts(prev => ({ ...prev, drivers: n }));
+            fetchStats();
+          }} />
       )}
       {tab === 'location' && (
         <LocationTab
@@ -845,6 +1474,7 @@ const InstitutionAdminDashboard = ({ setCurrentView }) => {
           onSaved={(updated) => {
             setInst(updated);
             fetchInstitutionCampus(currentUser);
+            fetchStats();
           }}
         />
       )}

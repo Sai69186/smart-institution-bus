@@ -39,6 +39,8 @@ const SuperAdminDashboard       = lazy(() => import('./components/SuperAdminDash
 const InstitutionAdminDashboard = lazy(() => import('./components/InstitutionAdminDashboard'));
 const ChangePasswordView        = lazy(() => import('./components/ChangePasswordView'));
 const SafetyRiskView            = lazy(() => import('./components/SafetyRiskView'));
+const SmartBoardingPulseView    = lazy(() => import('./components/SmartBoardingPulseView'));
+const AITransitAssistant        = lazy(() => import('./components/AITransitAssistant'));
 
 // Minimal inline fallback shown while a lazy chunk is loading
 const ViewLoader = () => (
@@ -186,6 +188,9 @@ const AppContent = () => {
       case 'safety-risk':
         if (guard(ADMIN_ROLES)) return null;
         return <SafetyRiskView />;
+      case 'boarding-pulse':
+        if (guard(ADMIN_ROLES)) return null;
+        return <SmartBoardingPulseView />;
       case 'prediction-history':
         if (guard(ADMIN_ROLES)) return null;
         return <PredictionHistoryView />;
@@ -221,6 +226,9 @@ const AppContent = () => {
       case 'student-feedback':
         if (guard(STUDENT_ROLES)) return null;
         return <FeedbackView studentOnly />;
+      case 'student-boarding-pulse':
+        if (guard(STUDENT_ROLES)) return null;
+        return <SmartBoardingPulseView />;
 
       // ── DRIVER views ────────────────────────────────────────────
       case 'driver-dashboard':
@@ -244,11 +252,17 @@ const AppContent = () => {
       case 'driver-feedback':
         if (guard(DRIVER_ROLES)) return null;
         return <FeedbackView />;
+      case 'driver-boarding-pulse':
+        if (guard(DRIVER_ROLES)) return null;
+        return <SmartBoardingPulseView />;
 
       // ── SHARED views (all authenticated roles) ─────────────────
       case 'settings':
         if (guard(ALL_AUTH)) return null;
         return <SettingsView setCurrentView={setCurrentView} />;
+      case 'ai-assistant':
+        if (guard(ALL_AUTH)) return null;
+        return <AITransitAssistant currentView={currentView} />;
 
       default:
         return <AuthView setCurrentView={setCurrentView} />;

@@ -1,6 +1,7 @@
 import React, { useState, useContext, useEffect, useRef } from 'react';
 import { AppContext, STOP_COORDS } from '../context/AppContext';
-import { Compass, RefreshCw, Gauge, Map } from 'lucide-react';
+import { Compass, RefreshCw, Gauge, Map, Sparkles } from 'lucide-react';
+import RouteExplanation from './RouteExplanation';
 import L from 'leaflet';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, Tooltip, useMap } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -403,6 +404,24 @@ const RouteOptimizationView = () => {
               </div>
             ))}
           </div>
+
+          {/* AI Explanation Narration */}
+          {optimized && (
+            <div style={{ marginTop: 16 }}>
+              {(() => {
+                const firstResult = Object.values(results)[0];
+                return (
+                  <RouteExplanation
+                    busNumber={firstResult?.routeName || 'Campus Route'}
+                    optimizedStops={firstResult?.path || []}
+                    distanceKm={firstResult?.total_km}
+                    durationMinutes={firstResult?.eta_mins}
+                    algorithmUsed={selectedAlgo}
+                  />
+                );
+              })()}
+            </div>
+          )}
         </div>
       </div>
     </div>
