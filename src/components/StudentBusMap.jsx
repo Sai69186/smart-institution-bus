@@ -1,8 +1,10 @@
-import React, { useMemo, useEffect, useContext } from 'react';
+import React, { useMemo, useEffect, useContext, useState } from 'react';
 import { STOP_COORDS, AppContext } from '../context/AppContext';
 import L from 'leaflet';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import { minsToTime } from '../utils/studentHelpers';
+import { FREE_TILE_LAYERS, DEFAULT_LIGHT_TILE, DEFAULT_DARK_TILE, googleMapsDirectionsUrl } from '../utils/mapTiles';
+import MapStyleToggle from './MapStyleToggle';
 import 'leaflet/dist/leaflet.css';
 
 // Fix Leaflet default icons in Vite
@@ -37,11 +39,23 @@ const AutoPan = ({ center }) => {
 };
 
 const StudentBusMap = ({ myBus, myStudent, stopETAs }) => {
-  const { dbStopCoords = {} } = useContext(AppContext);
+  const { dbStopCoords = {}, campusLocation, theme } = useContext(AppContext);
+  const [mapStyle, setMapStyle] = useState(() => (theme === 'dark' ? DEFAULT_DARK_TILE : DEFAULT_LIGHT_TILE));
+
+  useEffect(() => {
+    setMapStyle(prev => (prev === 'satellite' || prev === 'osm') ? prev : (theme === 'dark' ? DEFAULT_DARK_TILE : DEFAULT_LIGHT_TILE));
+  }, [theme]);
+
+  const activeTile = FREE_TILE_LAYERS[mapStyle] || FREE_TILE_LAYERS.street;
+
   // DB coords take priority over static fallback
   const resolveCoord = (name) => dbStopCoords[name] || STOP_COORDS[name] || null;
 
-  // Use real GPS if available, otherwise center on first stop, then Vignan LARA campus
+  // Use real GPS if available, otherwise center on first stop, then active institution campus
+  const fallbackCenter = campusLocation?.lat && campusLocation?.lng
+    ? [campusLocation.lat, campusLocation.lng]
+    : [16.2328, 80.5501];
+
   const busLatLng = useMemo(() => {
     if (myBus?.gpsLat && myBus?.gpsLng) return [myBus.gpsLat, myBus.gpsLng];
     const first = myBus?.stopSequence?.[0];
@@ -49,8 +63,8 @@ const StudentBusMap = ({ myBus, myStudent, stopETAs }) => {
       const coord = dbStopCoords[first] || STOP_COORDS[first];
       if (coord) return [coord.lat, coord.lng];
     }
-    return [16.2345, 80.5613]; // Vignan LARA — ultimate fallback
-  }, [myBus?.gpsLat, myBus?.gpsLng, myBus?.stopSequence, dbStopCoords]);
+    return fallbackCenter;
+  }, [myBus?.gpsLat, myBus?.gpsLng, myBus?.stopSequence, dbStopCoords, fallbackCenter[0], fallbackCenter[1]]);
 
   // Route path from real GPS stop coordinates
   const routePath = useMemo(() =>
@@ -60,26 +74,31 @@ const StudentBusMap = ({ myBus, myStudent, stopETAs }) => {
       .map(c => [c.lat, c.lng])
   , [myBus?.stopSequence, dbStopCoords]);
 
-  const busColor = myBus?.status === 'Delayed' ? '#f59e0b'
-    : myBus?.status === 'Emergency' ? '#ef4444' : '#06b6d4';
+  const busColor = myBus?.status === 'Delayed' ? '#b06b14'
+    : myBus?.status === 'Emergency' ? '#b42318' : '#1a5c4b';
 
   return (
-    <MapContainer
-      center={busLatLng}
-      zoom={14}
-      style={{ width: '100%', height: '100%', borderRadius: 14, zIndex: 0 }}
-      scrollWheelZoom
-    >
-      <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-      />
-      <AutoPan center={busLatLng} />
+    <div style={{ width: '100%', height: '100%', position: 'relative', borderRadius: 14, overflow: 'hidden', border: '1px solid var(--card-border)' }}>
+      <MapStyleToggle styleId={mapStyle} onChange={setMapStyle} />
+
+      <MapContainer
+        center={busLatLng}
+        zoom={14}
+        style={{ width: '100%', height: '100%', borderRadius: 14, zIndex: 0 }}
+        scrollWheelZoom
+      >
+        <TileLayer
+          key={activeTile.id}
+          attribution={activeTile.attribution}
+          url={activeTile.url}
+          className={activeTile.className || ''}
+        />
+        <AutoPan center={busLatLng} />
 
       {/* Route polyline */}
       {routePath.length > 1 && (
         <Polyline positions={routePath}
-          pathOptions={{ color: '#6366f1', weight: 5, opacity: 0.8 }} />
+          pathOptions={{ color: '#1a5c4b', weight: 5, opacity: 0.85 }} />
       )}
 
       {/* Stop markers */}
@@ -119,10 +138,19 @@ const StudentBusMap = ({ myBus, myStudent, stopETAs }) => {
             <div style={{ fontSize: '0.78rem' }}>Next: <strong>{myBus?.nextStop}</strong></div>
             <div style={{ fontSize: '0.78rem' }}>Driver: <strong>{myBus?.driver}</strong></div>
             {myBus?.gpsLat && <div style={{ fontSize: '0.72rem', color: '#06b6d4', marginTop: 4 }}>📡 Live GPS</div>}
+            <a
+              href={googleMapsDirectionsUrl(busLatLng[0], busLatLng[1], `Bus ${myBus?.number}`)}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ display: 'inline-block', marginTop: 5, fontSize: '0.72rem', fontWeight: 700, color: '#4f46e5' }}
+            >
+              Open in Google Maps ↗
+            </a>
           </div>
         </Popup>
       </Marker>
-    </MapContainer>
+      </MapContainer>
+    </div>
   );
 };
 

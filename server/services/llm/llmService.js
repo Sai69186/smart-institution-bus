@@ -28,27 +28,42 @@ const PROVIDERS = {
  * @returns {Promise<{text: string, provider: string, latencyMs: number}>}
  */
 async function generate(messages, systemPrompt = '', options = {}) {
-  const providerKey = (options.provider || process.env.LLM_PROVIDER || 'gemini').toLowerCase();
-  const provider = PROVIDERS[providerKey];
+  const primaryKey = (options.provider || process.env.LLM_PROVIDER || 'gemini').toLowerCase();
+  const primary = PROVIDERS[primaryKey];
 
-  if (!provider) {
-    throw new Error(`Unsupported LLM provider "${providerKey}". Supported: ${Object.keys(PROVIDERS).join(', ')}`);
+  if (!primary) {
+    throw new Error(`Unsupported LLM provider "${primaryKey}". Supported: ${Object.keys(PROVIDERS).join(', ')}`);
   }
 
-  const startTime = Date.now();
-  try {
-    const text = await provider.generate(messages, systemPrompt, options);
-    const latencyMs = Date.now() - startTime;
-    return {
-      text,
-      provider: providerKey,
-      latencyMs,
-    };
-  } catch (err) {
-    // If primary provider fails and fallback is enabled, optionally try secondary if configured
-    console.warn(`[LLMService] Provider "${providerKey}" failed: ${err.message}`);
-    throw err;
+  // Try requested provider first; if it fails (invalid key / quota / outage)
+  // automatically try any other configured provider with an API key set.
+  const hasKey = {
+    gemini: Boolean(process.env.GEMINI_API_KEY),
+    groq:   Boolean(process.env.GROQ_API_KEY),
+    openai: Boolean(process.env.OPENAI_API_KEY),
+    claude: Boolean(process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_API_KEY),
+  };
+
+  const candidates = options.provider
+    ? [primaryKey]
+    : [primaryKey, ...Object.keys(PROVIDERS).filter(k => k !== primaryKey && hasKey[k])];
+
+  let lastErr = null;
+  for (const key of candidates) {
+    const startTime = Date.now();
+    try {
+      const text = await PROVIDERS[key].generate(messages, systemPrompt, options);
+      return {
+        text,
+        provider: key,
+        latencyMs: Date.now() - startTime,
+      };
+    } catch (err) {
+      lastErr = err;
+      console.warn(`[LLMService] Provider "${key}" failed: ${err.message}`);
+    }
   }
+  throw lastErr;
 }
 
 module.exports = {

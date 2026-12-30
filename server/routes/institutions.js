@@ -26,6 +26,20 @@ const {
 
 const router = express.Router();
 
+const validateCampusCoords = (lat, lng) => {
+  if (lat === null || lat === undefined || lng === null || lng === undefined || lat === '' || lng === '') return null;
+  const la = parseFloat(lat);
+  const ln = parseFloat(lng);
+  if (!Number.isFinite(la) || !Number.isFinite(ln)) return 'Campus latitude and longitude must be valid numbers.';
+  if (la < -90 || la > 90 || ln < -180 || ln > 180) return 'Campus coordinates are out of range.';
+  // Guard against clearly erroneous ocean/placeholder coords like (4, -36) or (15, 10)
+  if (Math.abs(la) < 0.01 && Math.abs(ln) < 0.01) return 'Campus coordinates cannot be (0, 0).';
+  if (la >= 6 && la <= 38 && ln < 68) {
+    return `Coordinates (${la}, ${ln}) look outside India/South Asia. Please verify using the address picker.`;
+  }
+  return null;
+};
+
 // ── POST /api/institutions ────────────────────────────────────────────────────
 // Creates institution + first institution_admin account in one transaction.
 // Body: { name, address, city, state, contactEmail, contactPhone, campusLat, campusLng, campusName,
@@ -44,6 +58,9 @@ router.post('/', protect, superAdminOnly, async (req, res) => {
         message: 'name, adminName, adminEmail, adminPassword are required.',
       });
     }
+
+    const coordErr = validateCampusCoords(campusLat, campusLng);
+    if (coordErr) return res.status(400).json({ message: coordErr });
 
     // Check email not already taken
     const emailTaken = await User.findOne({ email: adminEmail.toLowerCase() });
@@ -163,6 +180,10 @@ router.put('/:id', protect, blockCrossInstitution, async (req, res) => {
     const updates = {};
     for (const k of allowed) {
       if (req.body[k] !== undefined) updates[k] = req.body[k];
+    }
+    if (updates.campusLat !== undefined || updates.campusLng !== undefined) {
+      const coordErr = validateCampusCoords(updates.campusLat, updates.campusLng);
+      if (coordErr) return res.status(400).json({ message: coordErr });
     }
 
     const institution = await Institution.findByIdAndUpdate(
@@ -424,6 +445,9 @@ router.post('/ai/auto-provision', protect, superAdminOnly, async (req, res) => {
     if (!name || !adminName || !adminEmail || !adminPassword) {
       return res.status(400).json({ message: 'name, adminName, adminEmail, adminPassword are required.' });
     }
+
+    const autoCoordErr = validateCampusCoords(campusLat, campusLng);
+    if (autoCoordErr) return res.status(400).json({ message: autoCoordErr });
 
     // Check admin email uniqueness
     const emailTaken = await User.findOne({ email: adminEmail.toLowerCase() });

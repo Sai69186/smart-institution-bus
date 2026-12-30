@@ -17,6 +17,7 @@ import React, { useState, useCallback, useRef } from 'react';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { Search, MapPin, CheckCircle, Loader } from 'lucide-react';
+import { FREE_TILE_LAYERS } from '../utils/mapTiles';
 import 'leaflet/dist/leaflet.css';
 import { API_URL as API } from '../utils/config';
 
@@ -77,7 +78,7 @@ const GeocodePicker = ({
 
   const mapCenter = pickedLat && pickedLng
     ? [pickedLat, pickedLng]
-    : [16.5449, 80.6400]; // AP default center
+    : [16.2328, 80.5501]; // Default AP campus center
 
   const handleSearch = useCallback(async () => {
     if (!query.trim()) return;
@@ -162,8 +163,8 @@ const GeocodePicker = ({
             scrollWheelZoom={false}
           >
             <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              attribution={FREE_TILE_LAYERS.street.attribution}
+              url={FREE_TILE_LAYERS.street.url}
             />
             <DraggableMarker
               position={[pickedLat, pickedLng]}

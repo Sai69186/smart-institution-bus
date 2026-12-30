@@ -108,12 +108,19 @@ router.get('/occupancy_trend', protect, tenantScope, async (req, res) => {
     });
 
     const toMinutes = (t) => {
-      if (!t) return 0;
-      const [time, period] = t.split(' ');
-      let [h, m] = time.split(':').map(Number);
-      if (period === 'PM' && h !== 12) h += 12;
-      if (period === 'AM' && h === 12) h = 0;
-      return h * 60 + m;
+      if (!t || typeof t !== 'string') return -1;
+      const m12 = t.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+      if (m12) {
+        let h = parseInt(m12[1], 10);
+        const mins = parseInt(m12[2], 10);
+        const period = m12[3].toUpperCase();
+        if (period === 'PM' && h !== 12) h += 12;
+        if (period === 'AM' && h === 12) h = 0;
+        return h * 60 + mins;
+      }
+      const m24 = t.trim().match(/^(\d{1,2}):(\d{2})$/);
+      if (m24) return parseInt(m24[1], 10) * 60 + parseInt(m24[2], 10);
+      return -1;
     };
 
     const slotMins = labels.map(toMinutes);
@@ -121,7 +128,7 @@ router.get('/occupancy_trend', protect, tenantScope, async (req, res) => {
       const slotStart = i === 0 ? slotMins[0] - 15 : slotMins[i - 1];
       return records.filter(r => {
         const t = toMinutes(r.boardingTime);
-        return t >= slotStart && t < slotEnd;
+        return t >= 0 && t >= slotStart && t < slotEnd;
       }).length;
     });
 

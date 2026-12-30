@@ -20,23 +20,36 @@ router.get('/', async (req, res) => {
   }
 });
 
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 // ── POST /api/boarding-stops ──────────────────────────────────────────────────
 router.post('/', protect, adminOnly, tenantScope, async (req, res) => {
   try {
     const { name, lat, lng } = req.body;
-    if (!name) return res.status(400).json({ message: 'Stop name is required.' });
+    const cleanName = (name || '').trim().replace(/\s+/g, ' ');
+    if (!cleanName) return res.status(400).json({ message: 'Stop name is required.' });
 
     const institutionId = req.user.institutionId || req.body.institutionId;
     if (!institutionId) return res.status(400).json({ message: 'institutionId required.' });
 
-    const exists = await BoardingStop.findOne({ name: name.trim(), institutionId });
-    if (exists) return res.status(409).json({ message: 'A stop with this name already exists.' });
+    // Case-insensitive duplicate check prevents "Narasaropet" vs "narasaropet" etc.
+    const exists = await BoardingStop.findOne({
+      institutionId,
+      name: { $regex: `^${escapeRegex(cleanName)}$`, $options: 'i' },
+    });
+    if (exists) return res.status(409).json({ message: `A stop named "${exists.name}" already exists.` });
+
+    const parsedLat = lat !== undefined && lat !== '' && lat !== null ? parseFloat(lat) : null;
+    const parsedLng = lng !== undefined && lng !== '' && lng !== null ? parseFloat(lng) : null;
+    if ((parsedLat !== null && !Number.isFinite(parsedLat)) || (parsedLng !== null && !Number.isFinite(parsedLng))) {
+      return res.status(400).json({ message: 'Latitude and longitude must be valid numbers.' });
+    }
 
     const stop = await BoardingStop.create({
       institutionId,
-      name: name.trim(),
-      lat:  lat  || null,
-      lng:  lng  || null,
+      name: cleanName,
+      lat:  parsedLat,
+      lng:  parsedLng,
       addedBy: req.user._id,
     });
     res.status(201).json(stop);
@@ -83,18 +96,25 @@ router.delete('/:id', protect, adminOnly, async (req, res) => {
 // Body: { name }
 router.post('/suggest', protect, async (req, res) => {
   try {
-    const { name } = req.body;
-    if (!name) return res.status(400).json({ message: 'Stop name is required.' });
+    const cleanName = (req.body.name || '').trim().replace(/\s+/g, ' ');
+    if (!cleanName) return res.status(400).json({ message: 'Stop name is required.' });
 
-    const exists = await BoardingStop.findOne({ name: name.trim() });
+    const institutionId = req.user.institutionId || req.body.institutionId;
+    if (!institutionId) return res.status(400).json({ message: 'institutionId required to suggest a stop.' });
+
+    // Case-insensitive duplicate check scoped to this institution
+    const exists = await BoardingStop.findOne({
+      institutionId,
+      name: { $regex: `^${escapeRegex(cleanName)}$`, $options: 'i' },
+    });
     if (exists) {
-      // Already exists — just return it (active or not)
       return res.json({ stop: exists, existing: true });
     }
 
     // Create as inactive — admin must approve before it appears in the list
     const stop = await BoardingStop.create({
-      name:     name.trim(),
+      institutionId,
+      name:     cleanName,
       isActive: false,   // pending admin review
       addedBy:  req.user._id,
     });
@@ -111,7 +131,10 @@ router.put('/:id/sync_count', protect, adminOnly, async (req, res) => {
     const stop = await BoardingStop.findById(req.params.id);
     if (!stop) return res.status(404).json({ message: 'Stop not found.' });
 
-    const count = await Student.countDocuments({ pickupPoint: stop.name });
+    const count = await Student.countDocuments({
+      institutionId: stop.institutionId,
+      pickupPoint: stop.name,
+    });
     stop.studentCount = count;
     await stop.save();
     res.json({ stop });

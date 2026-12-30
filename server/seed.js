@@ -22,8 +22,8 @@ const INSTITUTIONS = [
     state:       'Andhra Pradesh',
     contactEmail:'admin@vignan.edu',
     contactPhone:'+91 863 234 5678',
-    campusLat:   16.2356,
-    campusLng:   80.5605,
+    campusLat:   16.2328,
+    campusLng:   80.5501,
     campusName:  'Vignan LARA Main Campus',
     status:      'active',
     _seedKey:    'vignan',
@@ -126,26 +126,26 @@ const VIGNAN_ROUTES = [
     name:  'Route A — Guntur → Vignan LARA',
     stops: [
       'Guntur RTC Complex',
+      'Lakshmipuram, Guntur',
       'Brodipet Stop',
       'Arundelpet Junction',
       'Guntur Highway Gate',
       'Nallapadu Gate',
-      'Ippatam Village',
       'Vadlamudi Bus Stand',
       'Vignan LARA — Main Campus',
     ],
     codes: ['A01', 'A02', 'A03'],
   },
   {
-    // Tenali → Vadlamudi via NH-16 (~11 km)
+    // Tenali → Vadlamudi via Angalakuduru (~11 km)
     name:  'Route B — Tenali → Vignan LARA',
     stops: [
       'Tenali Bus Stand',
       'Tenali Railway Station Stop',
       'Kolluru Village',
-      'Pedaparupudi Junction',
+      'Angalakuduru',
       'Kollipara Village Stop',
-      'Vadlamudi Junction',
+      'Vadlamudi Bus Stand',
       'Vignan LARA — Main Campus',
     ],
     codes: ['B01', 'B02'],
@@ -170,7 +170,6 @@ const VIGNAN_ROUTES = [
     name:  'Route D — Chebrolu → Vignan LARA',
     stops: [
       'Chebrolu Bus Stand',
-      'Chebrolu Cross Roads',
       'Thullur Village',
       'Vadlamudi Bus Stand',
       'Vignan LARA — Main Campus',
@@ -216,7 +215,7 @@ const VIGNAN_ROUTES = [
       'Ponnuru Bus Stand',
       'Kolluru Village',
       'Tenali Bus Stand',
-      'Pedaparupudi Junction',
+      'Angalakuduru',
       'Vignan LARA — Main Campus',
     ],
     codes: ['G01'],
@@ -245,7 +244,7 @@ const VIGNAN_ROUTES = [
       'Muppalla Village',
       'Bhattiprolu Stop',
       'Tenali Bus Stand',
-      'Pedaparupudi Junction',
+      'Angalakuduru',
       'Kollipara Village Stop',
       'Vignan LARA — Main Campus',
     ],
@@ -256,7 +255,6 @@ const VIGNAN_ROUTES = [
     name:  'Route J — Campus Shuttle',
     stops: [
       'Vadlamudi Bus Stand',
-      'VLITS Main Gate',
       'Hostel Block — VLITS',
       'Vignan LARA — Main Campus',
     ],
@@ -276,34 +274,31 @@ const buildChecklist = (stops) => [
 // Sources: Wikipedia, latlong.net, OpenStreetMap
 const VIGNAN_STOPS = [
   // ── Campus ────────────────────────────────────────────────────────────────
-  { name: 'Vignan LARA — Main Campus',  lat: 16.2356, lng: 80.5605 },
-  { name: 'VLITS Main Gate',            lat: 16.2360, lng: 80.5600 },
-  { name: 'Hostel Block — VLITS',       lat: 16.2350, lng: 80.5610 },
+  { name: 'Vignan LARA — Main Campus',  lat: 16.2328, lng: 80.5501 },
+  { name: 'Hostel Block — VLITS',       lat: 16.2322, lng: 80.5510 },
 
-  // ── Vadlamudi area ────────────────────────────────────────────────────────
+  // ── Vadlamudi / Ippatam ───────────────────────────────────────────────────
   { name: 'Vadlamudi Bus Stand',        lat: 16.2370, lng: 80.5580 },
-  { name: 'Vadlamudi Junction',         lat: 16.2380, lng: 80.5560 },
-  { name: 'Ippatam Village',            lat: 16.2500, lng: 80.5500 },
+  { name: 'Ippatam Village',            lat: 16.4376, lng: 80.6155 },
 
   // ── Guntur city ───────────────────────────────────────────────────────────
-  { name: 'Guntur RTC Complex',         lat: 16.3070, lng: 80.4370 },
+  { name: 'Guntur RTC Complex',         lat: 16.2956, lng: 80.4561 },
+  { name: 'Lakshmipuram, Guntur',       lat: 16.3095, lng: 80.4323 },
   { name: 'Brodipet Stop',              lat: 16.2890, lng: 80.4780 },
   { name: 'Arundelpet Junction',        lat: 16.3040, lng: 80.4560 },
   { name: 'Guntur Highway Gate',        lat: 16.2950, lng: 80.4700 },
   { name: 'Nallapadu Gate',             lat: 16.2680, lng: 80.5050 },
 
-  // ── Chebrolu area ─────────────────────────────────────────────────────────
-  { name: 'Chebrolu Bus Stand',         lat: 16.2100, lng: 80.5240 },
-  { name: 'Chebrolu Cross Roads',       lat: 16.2110, lng: 80.5250 },
-  { name: 'Thullur Village',            lat: 16.2200, lng: 80.5380 },
+  // ── Chebrolu / Thullur ────────────────────────────────────────────────────
+  { name: 'Chebrolu Bus Stand',         lat: 16.1975, lng: 80.5258 },
+  { name: 'Thullur Village',            lat: 16.5275, lng: 80.4681 },
 
   // ── Tenali area ───────────────────────────────────────────────────────────
-  { name: 'Tenali Bus Stand',           lat: 16.2400, lng: 80.6440 },
+  { name: 'Tenali Bus Stand',           lat: 16.2378, lng: 80.6464 },
   { name: 'Tenali Railway Station Stop',lat: 16.2440, lng: 80.6400 },
-  { name: 'Tenali Road Stop',           lat: 16.2390, lng: 80.6450 },
-  { name: 'Pedaparupudi Junction',      lat: 16.2420, lng: 80.6100 },
-  { name: 'Kollipara Village Stop',     lat: 16.2300, lng: 80.5900 },
-  { name: 'Kolluru Village',            lat: 16.2350, lng: 80.6300 },
+  { name: 'Angalakuduru',               lat: 16.2392, lng: 80.6117 },
+  { name: 'Kollipara Village Stop',     lat: 16.2877, lng: 80.7519 },
+  { name: 'Kolluru Village',            lat: 16.1847, lng: 80.7961 },
 
   // ── Amaravati / Mangalagiri area ──────────────────────────────────────────
   { name: 'Amaravati Capital Stop',     lat: 16.5165, lng: 80.5159 },
@@ -320,17 +315,17 @@ const VIGNAN_STOPS = [
   // ── Bapatla direction (~55 km south) ─────────────────────────────────────
   { name: 'Bapatla Bus Stand',          lat: 15.8966, lng: 80.4604 },
   { name: 'Bapatla Railway Station Stop', lat: 15.9010, lng: 80.4580 },
-  { name: 'Cherukupalli Junction',      lat: 16.0500, lng: 80.3900 },
+  { name: 'Cherukupalli Junction',      lat: 16.0494, lng: 80.6805 },
 
-  // ── Repalle direction (~45 km SW) ────────────────────────────────────────
+  // ── Repalle direction (~45 km SE) ────────────────────────────────────────
   { name: 'Repalle Bus Stand',          lat: 16.0170, lng: 80.8280 },
   { name: 'Karlapalem Stop',            lat: 16.0700, lng: 80.6900 },
   { name: 'Nizampatnam Road Stop',      lat: 15.9030, lng: 80.6770 },
 
-  // ── Ponnuru direction (~30 km SE) ─────────────────────────────────────────
+  // ── Ponnuru direction (~30 km S) ──────────────────────────────────────────
   { name: 'Ponnuru Bus Stand',          lat: 16.0655, lng: 80.5520 },
-  { name: 'Muppalla Village',           lat: 16.1500, lng: 80.5700 },
-  { name: 'Bhattiprolu Stop',           lat: 16.1050, lng: 80.5850 },
+  { name: 'Muppalla Village',           lat: 16.3207, lng: 80.0919 },
+  { name: 'Bhattiprolu Stop',           lat: 16.1026, lng: 80.7807 },
 
   // ── Gollapudi / Vijayawada direction ─────────────────────────────────────
   { name: 'Gollapudi Bus Stop',         lat: 16.5000, lng: 80.5720 },

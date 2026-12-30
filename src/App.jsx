@@ -162,8 +162,17 @@ const AppContent = () => {
         if (guard(ADMIN_ROLES)) return null;
         return <DriverInterfaceView />;
       case 'attendance-verification':
-        if (guard(ADMIN_ROLES)) return null;
-        return <AttendanceVerificationView />;
+        // Attendance taking belongs in the Driver Portal; Institution Admins view reports instead.
+        if (role === 'driver') {
+          setCurrentView('driver-boarding');
+          return null;
+        }
+        if (role === 'institution_admin') {
+          setCurrentView('reports');
+          return null;
+        }
+        guard(DRIVER_ROLES, 'reports');
+        return null;
       case 'realtime-analytics':
         if (guard(ADMIN_ROLES)) return null;
         return <RealTimeAnalyticsView />;
@@ -274,23 +283,34 @@ const AppContent = () => {
       {/* Offline / back-online banner — fixed top */}
       <OfflineBanner />
 
-      {/* Sidebar Navigation */}
-      <Sidebar currentView={currentView} setCurrentView={setCurrentView} />
-
-      {/* Main Content Area */}
-      <div className="main-viewport">
-        {/* Top Header bar */}
-        <Header currentView={currentView} />
-
-        {/* Selected Page View */}
-        <div className="content-area">
-          <ErrorBoundary key={currentView}>
-            <Suspense fallback={<ViewLoader />}>
-              {renderActiveView()}
-            </Suspense>
+      {!currentUser ? (
+        /* Full-viewport Landing & Sign-In page — no empty sidebar or "System Locked" header */
+        <div style={{ flex: 1, width: '100%', height: '100vh', overflowY: 'auto', overflowX: 'hidden' }}>
+          <ErrorBoundary key="auth-landing">
+            <AuthView setCurrentView={setCurrentView} />
           </ErrorBoundary>
         </div>
-      </div>
+      ) : (
+        <>
+          {/* Sidebar Navigation */}
+          <Sidebar currentView={currentView} setCurrentView={setCurrentView} />
+
+          {/* Main Content Area */}
+          <div className="main-viewport">
+            {/* Top Header bar */}
+            <Header currentView={currentView} />
+
+            {/* Selected Page View */}
+            <div className="content-area">
+              <ErrorBoundary key={currentView}>
+                <Suspense fallback={<ViewLoader />}>
+                  {renderActiveView()}
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Global Toast Alert Overlay — auto-dismissing */}
       <div className="toast-container">

@@ -44,14 +44,15 @@ async function fetchLiveCollegeData(collegeQuery) {
     // ── 1. OpenStreetMap Nominatim Live Geocoding & Address Lookup ─────────────
     const nominatimPromise = (async () => {
       const searchAttempts = [
+        `${cleanQuery}, India`,
         cleanQuery,
-        cleanQuery.replace(/\b(university|college|institute|campus|of technology|for science)\b/gi, '').trim(),
-        cleanQuery.split(' ')[0] + ', India',
       ].filter(Boolean);
+
+      const queryTokens = cleanQuery.toLowerCase().split(/\s+/).filter(w => w.length > 2);
 
       for (const q of searchAttempts) {
         try {
-          const nominatimUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&addressdetails=1&limit=3`;
+          const nominatimUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&addressdetails=1&limit=5`;
           const res = await fetch(nominatimUrl, {
             headers: {
               'User-Agent': 'SmartInstitutionBus-Research/2.0 (web-intelligence-agent)',
@@ -60,8 +61,17 @@ async function fetchLiveCollegeData(collegeQuery) {
           });
           if (res.ok) {
             const data = await res.json();
-            if (data && data.length > 0) {
-              return data[0];
+            if (Array.isArray(data) && data.length > 0) {
+              // Prefer actual educational institution results matching query tokens
+              const scored = data
+                .map(item => {
+                  const text = `${item.name || ''} ${item.display_name || ''}`.toLowerCase();
+                  const tokenHits = queryTokens.filter(t => text.includes(t)).length;
+                  const isEdu = item.class === 'amenity' && /university|college|school/.test(item.type || '');
+                  return { item, score: tokenHits * 2 + (isEdu ? 3 : 0) };
+                })
+                .sort((a, b) => b.score - a.score);
+              if (scored[0].score > 0) return scored[0].item;
             }
           }
         } catch (e) {

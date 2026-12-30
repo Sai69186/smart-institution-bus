@@ -961,8 +961,8 @@ const LocationTab = ({ token, institutionId, institution, onSaved, triggerToast 
           scrollWheelZoom
         >
           <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            attribution='Tiles &copy; Esri &mdash; Esri, Garmin, USGS, NPS'
+            url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}"
           />
           <PinPlacer />
           <Marker position={[pin.lat, pin.lng]} />
@@ -1275,14 +1275,37 @@ const InstitutionAdminDashboard = ({ setCurrentView }) => {
           ? { ...b, occupied: data.occupied }
           : b
       ));
-      // Bump boarded count in stats
-      setStats(prev => prev ? {
-        ...prev,
-        boardedToday: (prev.boardedToday || 0) + 1,
-        boardingAttendanceRate: prev.studentCount
-          ? Math.round((((prev.boardedToday || 0) + 1) / prev.studentCount) * 100)
-          : prev.boardingAttendanceRate,
-      } : prev);
+      if (!data.wasAlreadyBoarded) {
+        setStats(prev => prev ? {
+          ...prev,
+          boardedToday: (prev.boardedToday || 0) + 1,
+          boardingAttendanceRate: prev.studentCount
+            ? Math.round((((prev.boardedToday || 0) + 1) / prev.studentCount) * 100)
+            : prev.boardingAttendanceRate,
+        } : prev);
+      }
+    });
+
+    // ── Attendance absent — decrement occupancy if previously boarded ─────
+    socket.on('attendance:absent', (data) => {
+      setLiveFleet(prev => prev.map(b =>
+        b.busNumber === data.busNumber
+          ? { ...b, occupied: data.occupied }
+          : b
+      ));
+      if (data.wasBoarded) {
+        setStats(prev => {
+          if (!prev) return prev;
+          const nextBoarded = Math.max(0, (prev.boardedToday || 0) - 1);
+          return {
+            ...prev,
+            boardedToday: nextBoarded,
+            boardingAttendanceRate: prev.studentCount
+              ? Math.round((nextBoarded / prev.studentCount) * 100)
+              : prev.boardingAttendanceRate,
+          };
+        });
+      }
     });
 
     // ── Driver suspended — mark bus Standby in fleet table ───────────────

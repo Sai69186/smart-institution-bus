@@ -83,42 +83,59 @@ const orderStopsNN2opt = (stops, campus) => {
     haversineKm(b, campus) - haversineKm(a, campus)
   );
 
+  // Demand-weighted NN construction (high-demand stops served earlier to reduce student wait)
   const ordered = [midStops[0]];
   const remaining = midStops.slice(1);
 
   while (remaining.length > 0) {
     const last  = ordered[ordered.length - 1];
     let bestIdx = 0;
-    let bestD   = Infinity;
+    let bestScore = Infinity;
     for (let i = 0; i < remaining.length; i++) {
       const d = haversineKm(last, remaining[i]);
-      if (d < bestD) { bestD = d; bestIdx = i; }
+      const demand = Math.max(0, remaining[i].studentCount || 0);
+      const score = d / (1 + Math.log1p(demand) * 0.25);
+      if (score < bestScore) { bestScore = score; bestIdx = i; }
     }
     ordered.push(remaining.splice(bestIdx, 1)[0]);
   }
 
-  // 2-opt improvement — keeps first stop (farthest) and last (campus) fixed
+  // 2-opt improvement — strictly keeps first stop (index 0) and campus (appended at end) fixed
+  const full = [...ordered, campus];
+  const calcObj = (seq) => {
+    const totDem = seq.reduce((s, x) => s + (x.studentCount || 0), 0);
+    let remDem = totDem;
+    let obj = 0;
+    for (let k = 0; k < seq.length - 1; k++) {
+      const d = haversineKm(seq[k], seq[k + 1]) * 1.35;
+      remDem = Math.max(0, remDem - (seq[k].studentCount || 0));
+      const demFactor = totDem > 0 ? (remDem / totDem) : 0;
+      obj += d * (0.65 + 0.35 * demFactor);
+    }
+    return obj;
+  };
+  let bestObj = calcObj(full);
   let improved = true;
   while (improved) {
     improved = false;
-    for (let i = 0; i < ordered.length - 2; i++) {
-      for (let j = i + 2; j < ordered.length; j++) {
-        const a = i > 0 ? ordered[i - 1] : ordered[i];
-        const b = ordered[i];
-        const c = ordered[j];
-        const d = j < ordered.length - 1 ? ordered[j + 1] : campus;
-        const before = haversineKm(a, b) + haversineKm(c, d);
-        const after  = haversineKm(a, c) + haversineKm(b, d);
-        if (after < before - 0.001) {
-          ordered.splice(i, j - i + 1, ...ordered.slice(i, j + 1).reverse());
+    for (let i = 1; i < full.length - 2; i++) {
+      for (let j = i + 1; j < full.length - 1; j++) {
+        const cand = [
+          ...full.slice(0, i),
+          ...full.slice(i, j + 1).reverse(),
+          ...full.slice(j + 1),
+        ];
+        const candObj = calcObj(cand);
+        if (candObj < bestObj - 0.001) {
+          full.splice(0, full.length, ...cand);
+          bestObj = candObj;
           improved = true;
         }
       }
     }
   }
 
-  ordered.push(campus);
-  return ordered;
+  return full;
 };
 
 /**
@@ -184,57 +201,75 @@ const weightedKMeans = (stops, k, maxIter = 50) => {
   // Clamp k to number of valid stops
   k = Math.min(k, validStops.length);
 
-  // ── K-Means++ seeding ─────────────────────────────────────────────────────
-  // First centroid: pick the stop with highest studentCount (most-demanded stop)
-  const centroids = [];
-  const byDemand  = [...validStops].sort((a, b) => (b.studentCount || 0) - (a.studentCount || 0));
-  centroids.push({ lat: byDemand[0].lat, lng: byDemand[0].lng });
+  // Multi-restart (5 runs) — return the lowest demand-weighted WCSS solution for stability
+  let bestResult = null;
+  let bestWcss   = Infinity;
+  const restarts = k <= 1 ? 1 : 5;
 
-  while (centroids.length < k) {
-    // Probability proportional to min-distance² to existing centroids
-    // multiplied by demand weight so high-demand stops are preferred seeds
-    const dists = validStops.map(s => {
-      const minD = Math.min(...centroids.map(c => haversineKm(s, c)));
-      return minD * minD * Math.max(1, s.studentCount || 1);
-    });
-    const total = dists.reduce((a, b) => a + b, 0);
-    let r = Math.random() * total;
-    let chosen = 0;
-    for (let i = 0; i < dists.length; i++) {
-      r -= dists[i];
-      if (r <= 0) { chosen = i; break; }
+  for (let run = 0; run < restarts; run++) {
+    // ── K-Means++ seeding ─────────────────────────────────────────────────────
+    const centroids = [];
+    const byDemand  = [...validStops].sort((a, b) => (b.studentCount || 0) - (a.studentCount || 0));
+    centroids.push({ lat: byDemand[0].lat, lng: byDemand[0].lng });
+
+    while (centroids.length < k) {
+      const dists = validStops.map(s => {
+        const minD = Math.min(...centroids.map(c => haversineKm(s, c)));
+        return minD * minD * Math.max(1, s.studentCount || 1);
+      });
+      const total = dists.reduce((a, b) => a + b, 0);
+      let r = Math.random() * total;
+      let chosen = 0;
+      for (let i = 0; i < dists.length; i++) {
+        r -= dists[i];
+        if (r <= 0) { chosen = i; break; }
+      }
+      centroids.push({ lat: validStops[chosen].lat, lng: validStops[chosen].lng });
     }
-    centroids.push({ lat: validStops[chosen].lat, lng: validStops[chosen].lng });
-  }
 
-  // ── Iterative assignment + weighted centroid update ───────────────────────
-  let assignments = new Array(stops.length).fill(0);
-  let changed     = true;
-  let iter        = 0;
+    // ── Iterative assignment + weighted centroid update ───────────────────────
+    const assignments = new Array(stops.length).fill(0);
+    let changed = true;
+    let iter    = 0;
 
-  while (changed && iter < maxIter) {
-    changed = false;
-    iter++;
+    while (changed && iter < maxIter) {
+      changed = false;
+      iter++;
 
-    // Assignment step — assign each stop to nearest centroid
+      for (let i = 0; i < stops.length; i++) {
+        const s = stops[i];
+        if (s.lat == null) continue;
+        let bestC = 0, bestD = Infinity;
+        for (let c = 0; c < centroids.length; c++) {
+          const d = haversineKm(s, centroids[c]);
+          if (d < bestD) { bestD = d; bestC = c; }
+        }
+        if (assignments[i] !== bestC) { assignments[i] = bestC; changed = true; }
+      }
+
+      for (let c = 0; c < k; c++) {
+        const clusterStops = stops.filter((_, i) => assignments[i] === c && stops[i].lat != null);
+        const newCentroid  = weightedCentroid(clusterStops);
+        if (newCentroid) centroids[c] = newCentroid;
+      }
+    }
+
+    // Evaluate demand-weighted WCSS
+    let wcss = 0;
     for (let i = 0; i < stops.length; i++) {
       const s = stops[i];
-      if (s.lat == null) continue; // handled after loop
-      let bestC = 0, bestD = Infinity;
-      for (let c = 0; c < centroids.length; c++) {
-        const d = haversineKm(s, centroids[c]);
-        if (d < bestD) { bestD = d; bestC = c; }
-      }
-      if (assignments[i] !== bestC) { assignments[i] = bestC; changed = true; }
+      if (s.lat == null) continue;
+      const d = haversineKm(s, centroids[assignments[i]]);
+      wcss += d * d * Math.max(1, s.studentCount || 1);
     }
 
-    // Update step — recompute demand-weighted centroid for each cluster
-    for (let c = 0; c < k; c++) {
-      const clusterStops = stops.filter((_, i) => assignments[i] === c && stops[i].lat != null);
-      const newCentroid  = weightedCentroid(clusterStops);
-      if (newCentroid) centroids[c] = newCentroid;
+    if (wcss < bestWcss) {
+      bestWcss = wcss;
+      bestResult = { assignments, centroids, iter };
     }
   }
+
+  const { assignments, centroids, iter } = bestResult;
 
   // Assign GPS-less stops to nearest centroid (fallback — they still board)
   for (let i = 0; i < stops.length; i++) {
@@ -397,16 +432,28 @@ const computeClusterPlan = (students, buses, boardingStops, institution, forcedK
   // ── 4. Weighted K-Means ───────────────────────────────────────────────────
   const { clusters, assignments, iterations } = weightedKMeans(allStops, k, 60);
 
-  // ── 5. Sort stops within each cluster (nearest-neighbour + 2-opt) ─────────
+  // ── 5. Sort stops within each cluster (nearest-neighbour + 2-opt, road factor + ETA) ─
+  const hour = new Date().getHours();
+  const isPeak = (hour >= 7 && hour < 10) || (hour >= 16 && hour < 19);
+  const trafficFactor = isPeak ? 1.2 : 1.05;
   const orderedClusters = clusters.map(cl => {
     const ordered = orderStopsNN2opt(cl.stops, campusStop);
-    const routeKm = ordered.reduce((total, stop, i) => {
+    const rawKm = ordered.reduce((total, stop, i) => {
       if (i === 0) return total;
       const prev = ordered[i - 1];
       if (prev.lat == null || stop.lat == null) return total;
       return total + haversineKm(prev, stop);
     }, 0);
-    return { ...cl, orderedStops: ordered, routeKm: Math.round(routeKm * 100) / 100 };
+    const routeKm = rawKm * 1.35; // road distance factor
+    const dwellMins = ordered.slice(0, -1).reduce((s, st) => s + Math.max(0.5, 0.5 + (st.studentCount || 0) * 0.2), 0);
+    const estimatedEtaMins = Math.round(((routeKm * trafficFactor) / 30) * 60 + dwellMins);
+    return {
+      ...cl,
+      orderedStops: ordered,
+      routeKm: Math.round(routeKm * 100) / 100,
+      trafficFactor,
+      estimatedEtaMins,
+    };
   });
 
   // ── 6. Assign one bus per cluster (most-capacity bus gets highest-demand cluster) ─
@@ -506,14 +553,16 @@ const computeClusterPlan = (students, buses, boardingStops, institution, forcedK
         lng:          s.lng,
         studentCount: s.studentCount,
       })),
-      totalStudents:  cl.totalStudents,
-      routeKm:        cl.routeKm,
-      assignedBus:    bus ? { busNumber: bus.busNumber, route: bus.route, capacity: bus.capacity } : null,
-      seatUsed:       bus ? seatUsed[bus.busNumber] : 0,
-      overflowCount:  overflowStudents.filter(u =>
-        allStops[assignments.indexOf(cl.clusterIdx)]?.name === u.stop
+      totalStudents:    cl.totalStudents,
+      routeKm:          cl.routeKm,
+      trafficFactor:    cl.trafficFactor,
+      estimatedEtaMins: cl.estimatedEtaMins,
+      assignedBus:      bus ? { busNumber: bus.busNumber, route: bus.route, capacity: bus.capacity } : null,
+      seatUsed:         bus ? seatUsed[bus.busNumber] : 0,
+      overflowCount:    overflowStudents.filter(u =>
+        cl.stops.some(s => s.name === u.stop)
       ).length,
-      students:       assignedStudents,
+      students:         assignedStudents,
     };
   });
 

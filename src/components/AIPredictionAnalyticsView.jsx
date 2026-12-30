@@ -16,7 +16,7 @@ ChartJS.register(
 const AIPredictionAnalyticsView = () => {
   const {
     fetchAIModelStats, fetchPredictionAccuracy, fetchAdminPredictionHistory,
-    retrainAIModels, triggerToast, currentUser,
+    retrainAIModels, triggerToast, currentUser, theme,
   } = useContext(AppContext);
 
   const [modelStats,  setModelStats]  = useState([]);
@@ -122,22 +122,22 @@ const AIPredictionAnalyticsView = () => {
       {
         label:              'AI Predicted (mins from midnight)',
         data:               hasHistory ? historyData.predicted : [],
-        borderColor:        '#06b6d4',
-        backgroundColor:    'rgba(6,182,212,0.08)',
+        borderColor:        '#b06b14',
+        backgroundColor:    'rgba(176,107,20,0.08)',
         borderWidth:        2,
         tension:            0.3,
-        pointBackgroundColor: '#06b6d4',
+        pointBackgroundColor: '#b06b14',
         pointRadius:        4,
         fill:               true,
       },
       {
         label:              'Actual Boarding (mins from midnight)',
         data:               hasHistory ? historyData.actual : [],
-        borderColor:        '#6366f1',
-        backgroundColor:    'rgba(99,102,241,0.06)',
+        borderColor:        '#1a5c4b',
+        backgroundColor:    'rgba(26,92,75,0.08)',
         borderWidth:        2,
         tension:            0.3,
-        pointBackgroundColor: '#6366f1',
+        pointBackgroundColor: '#1a5c4b',
         pointRadius:        4,
         borderDash:         [5, 5],
         fill:               true,
@@ -157,10 +157,10 @@ const AIPredictionAnalyticsView = () => {
           ? modelStats.map(m => m.mae)
           : [1.03, 1.8, 0.998, 1.082],
         backgroundColor: [
-          'rgba(6,182,212,0.7)',
-          'rgba(99,102,241,0.7)',
-          'rgba(245,158,11,0.7)',
-          'rgba(16,185,129,0.7)',
+          'rgba(26,92,75,0.8)',
+          'rgba(43,106,115,0.8)',
+          'rgba(176,107,20,0.8)',
+          'rgba(73,80,87,0.8)',
         ],
         borderRadius: 6,
         borderWidth:  0,
@@ -176,21 +176,24 @@ const AIPredictionAnalyticsView = () => {
       label: 'R² Score (closer to 1.0 = better)',
       data:  r2Models.map(m => m.r2),
       backgroundColor: [
-        'rgba(16,185,129,0.7)',
-        'rgba(6,182,212,0.7)',
-        'rgba(245,158,11,0.7)',
-        'rgba(99,102,241,0.7)',
+        'rgba(33,115,70,0.8)',
+        'rgba(43,106,115,0.8)',
+        'rgba(176,107,20,0.8)',
+        'rgba(73,80,87,0.8)',
       ],
       borderRadius: 6,
       borderWidth:  0,
     }],
   };
 
+  const tickColor = theme === 'dark' ? '#c5c6bf' : '#434845';
+  const gridColor = theme === 'dark' ? 'rgba(197,198,191,0.10)' : 'rgba(67,72,69,0.10)';
+
   const chartOptions = {
     responsive: true,
     maintainAspectRatio: false,
     plugins: {
-      legend: { labels: { color: 'var(--text-muted)', font: { size: 11 } } },
+      legend: { labels: { color: tickColor, font: { size: 11 } } },
       tooltip: {
         callbacks: {
           label: (ctx) => {
@@ -210,8 +213,8 @@ const AIPredictionAnalyticsView = () => {
       },
     },
     scales: {
-      y: { grid: { color: 'rgba(128,128,128,0.1)' }, ticks: { color: 'var(--text-muted)' } },
-      x: { grid: { color: 'rgba(128,128,128,0.1)' }, ticks: { color: 'var(--text-muted)' } },
+      y: { grid: { color: gridColor }, ticks: { color: tickColor } },
+      x: { grid: { color: gridColor }, ticks: { color: tickColor } },
     },
   };
 

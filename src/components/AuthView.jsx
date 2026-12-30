@@ -1,17 +1,16 @@
 import React, { useState, useContext, useEffect, useCallback } from 'react';
 import { AppContext } from '../context/AppContext';
 import {
-  ShieldCheck, Lock, Mail, ArrowRight, Compass,
+  ShieldCheck, Lock, Mail, ArrowRight,
   UserPlus, LogIn, User, Phone, Eye, EyeOff, Loader, Bus,
-  RefreshCw, MapPin, Building2,
+  RefreshCw, MapPin, Building2, Sun, Moon,
 } from 'lucide-react';
 import { BOARDING_STOPS, DEPT_OPTIONS, YEAR_OPTIONS } from '../utils/studentHelpers';
 import campusBusHero from '../assets/campus_bus_hero.png';
-import StudentBusBoardingScene from './StudentBusBoardingScene';
 const AuthView = ({ setCurrentView }) => {
   const { setCurrentUser, triggerToast, loginUser, registerUser, fetchAvailableBuses,
           boardingStopsFromDB, fetchBoardingStops, suggestBoardingStop,
-          fetchPublicInstitutions, requestOTP, verifyOTP } = useContext(AppContext);
+          fetchPublicInstitutions, requestOTP, verifyOTP, theme, setTheme } = useContext(AppContext);
 
   const [tab, setTab] = useState('login');
 
@@ -266,112 +265,85 @@ const AuthView = ({ setCurrentView }) => {
   );
 
   return (
-    <div style={{
-      display: 'flex', justifyContent: 'center', alignItems: 'center',
-      minHeight: '100vh', width: '100%', padding: '16px',
-      boxSizing: 'border-box',
-      background: 'linear-gradient(135deg, rgba(99,102,241,0.08) 0%, rgba(6,182,212,0.06) 50%, rgba(124,58,237,0.04) 100%)'
-    }}>
-      <div style={{
-        display: 'flex', width: '100%', maxWidth: '980px',
-        minHeight: '600px', borderRadius: 28, overflow: 'hidden',
-        boxShadow: '0 40px 100px rgba(99,102,241,0.22), 0 8px 32px rgba(0,0,0,0.12)',
-        border: '1px solid var(--card-border)',
-        backdropFilter: 'blur(40px)'
-      }}>
-
-        {/* ── Left Banner ── */}
-        <div className="login-banner" style={{ minWidth: 340 }}>
-          {/* Floating orbs */}
-          <div style={{ position: 'absolute', top: '30%', left: '15%', width: 220, height: 220, background: 'radial-gradient(circle, rgba(245,158,11,0.20) 0%, transparent 70%)', borderRadius: '50%', filter: 'blur(35px)', pointerEvents: 'none' }} />
-          <div style={{ position: 'absolute', bottom: '20%', right: '10%', width: 160, height: 160, background: 'radial-gradient(circle, rgba(16,185,129,0.18) 0%, transparent 70%)', borderRadius: '50%', filter: 'blur(28px)', pointerEvents: 'none' }} />
-
-          <div style={{ position: 'relative', zIndex: 1 }}>
-            {/* Logo row */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6 }}>
-              <div style={{ background: 'linear-gradient(135deg, var(--primary), var(--violet))', borderRadius: 14, width: 48, height: 48, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 24px var(--primary-glow)', flexShrink: 0 }}>
-                <Compass size={24} color="#fff" className="animate-spin" style={{ animationDuration: '8s' }} />
-              </div>
-              <div>
-                <div style={{ fontFamily: 'var(--font-heading)', fontWeight: 900, fontSize: '1.05rem', background: 'linear-gradient(135deg, var(--primary), var(--cyan))', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>Campus Transit AI</div>
-                <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontWeight: 600 }}>Smart Institution Bus Management</div>
-              </div>
-            </div>
-
-            <h2 style={{ fontSize: '1.85rem', fontWeight: 900, color: 'var(--text-primary)', marginTop: 22, fontFamily: 'var(--font-heading)', lineHeight: 1.15, letterSpacing: '-0.5px' }}>
-              Smarter Commuting,<br/>
-              <span style={{ background: 'linear-gradient(90deg, var(--primary), var(--cyan))', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
-                Powered by AI
-              </span>
-            </h2>
-            <p style={{ color: 'var(--text-secondary)', fontSize: '0.83rem', marginTop: 10, lineHeight: 1.65 }}>
-              Real-time GPS tracking, AI-predicted boarding times and Dijkstra route optimization — all in one platform.
-            </p>
-
-            {/* Live stats */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 20 }}>
-              {[
-                { icon: '🚌', label: 'Active Buses',   value: '50+' },
-                { icon: '👥', label: 'Students Served', value: '2000+' },
-                { icon: '📍', label: 'Boarding Stops',  value: '15' },
-                { icon: '⚡', label: 'AI Accuracy',     value: '94%' },
-              ].map(s => (
-                <div key={s.label} style={{ background: 'rgba(255,255,255,0.14)', backdropFilter: 'blur(12px)', border: '1px solid rgba(255,255,255,0.22)', borderRadius: 14, padding: '10px 14px' }}>
-                  <div style={{ fontSize: '1.1rem' }}>{s.icon}</div>
-                  <div style={{ fontSize: '1.15rem', fontWeight: 900, fontFamily: 'var(--font-heading)', color: 'var(--text-primary)', marginTop: 2 }}>{s.value}</div>
-                  <div style={{ fontSize: '0.65rem', color: 'var(--text-secondary)', marginTop: 1 }}>{s.label}</div>
-                </div>
-              ))}
-            </div>
-
-            {/* Feature pills */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, marginTop: 18 }}>
-              {['🤖 AI Boarding Prediction','🗺 Live GPS Maps','📊 Fleet Analytics','🔔 Instant Alerts'].map(f => (
-                <span key={f} style={{ background: 'rgba(255,255,255,0.16)', backdropFilter: 'blur(8px)', border: '1px solid rgba(255,255,255,0.28)', padding: '5px 12px', borderRadius: 99, fontSize: '0.7rem', fontWeight: 700, color: 'var(--text-primary)' }}>{f}</span>
-              ))}
-            </div>
+    <div className="landing-shell">
+      {/* ── Clean Top Bar ── */}
+      <header className="landing-nav">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{
+            width: 36, height: 36, borderRadius: 9,
+            background: 'var(--primary)',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            flexShrink: 0,
+          }}>
+            <Bus size={19} color={theme === 'dark' ? '#0e1714' : '#ffffff'} />
           </div>
-
-          {/* Animated Student Bus Boarding Scene */}
-          <div style={{ position: 'relative', margin: '20px 0 16px', zIndex: 2 }}>
-            <StudentBusBoardingScene 
-              isLoggingIn={loginLoading || signupLoading} 
-              activeRole={tab === 'signup' ? signupRole : 'student'} 
-            />
-          </div>
-
-          {/* Footer note */}
-          <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', position: 'relative', zIndex: 1, background: 'rgba(255,255,255,0.10)', backdropFilter: 'blur(8px)', padding: '8px 14px', borderRadius: 10, border: '1px solid rgba(255,255,255,0.15)', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ fontSize: '0.8rem' }}>🔒</span>
-            © 2026 Institution Transit · XGBoost + Dijkstra Pathfinder
+          <div>
+            <div style={{ fontFamily: 'var(--font-heading)', fontWeight: 700, fontSize: '1.02rem', color: 'var(--text-primary)', lineHeight: 1.15 }}>
+              Campus Transit
+            </div>
+            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 500 }}>
+              Institution Fleet Platform
+            </div>
           </div>
         </div>
 
-        {/* ── Right Panel ── */}
-        <div style={{
-          width: '100%', maxWidth: 420, padding: '36px 38px',
-          boxSizing: 'border-box', display: 'flex', flexDirection: 'column', justifyContent: 'center',
-          borderLeft: '1px solid var(--card-border)',
-          background: 'var(--bg-secondary)',
-          overflowY: 'auto'
-        }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            className="theme-pill"
+            onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+          >
+            {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+          <button
+            type="button"
+            className={`btn ${tab === 'login' ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ padding: '7px 14px', minHeight: 34, fontSize: '0.8rem' }}
+            onClick={() => { setTab('login'); setShowMfaStep(false); }}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            className={`btn ${tab === 'signup' ? 'btn-primary' : 'btn-secondary'}`}
+            style={{ padding: '7px 14px', minHeight: 34, fontSize: '0.8rem' }}
+            onClick={() => { setTab('signup'); setShowMfaStep(false); }}
+          >
+            Create Account
+          </button>
+        </div>
+      </header>
+
+      {/* ── Hero + Auth Split ── */}
+      <main className="landing-main">
+        {/* Left: Clean full-frame image only — no route preview or fleet analysis */}
+        <section className="landing-image-only" aria-label="Campus Transit shuttle illustration">
+          <img
+            src={campusBusHero}
+            alt="Campus Smart Transit electric shuttle bus at university center"
+          />
+        </section>
+
+        {/* Right: Clean Sign In / Sign Up Card */}
+        <section className="landing-auth-card">
 
           {/* Tab switcher */}
-          <div style={{ display: 'flex', borderRadius: 14, overflow: 'hidden', border: '1px solid var(--card-border)', marginBottom: 24, background: 'var(--bg-tertiary)', padding: 3, gap: 3 }}>
-            {[{ key: 'login', label: 'Sign In', icon: <LogIn size={15} /> },
-              { key: 'signup', label: 'Sign Up', icon: <UserPlus size={15} /> }
+          <div style={{ display: 'flex', borderRadius: 6, overflow: 'hidden', border: '1px solid var(--card-border)', marginBottom: 22, background: 'var(--bg-tertiary)', padding: 3, gap: 3 }}>
+            {[{ key: 'login', label: 'Sign In', icon: <LogIn size={14} /> },
+              { key: 'signup', label: 'Sign Up', icon: <UserPlus size={14} /> }
             ].map(t => (
               <button key={t.key}
                 onClick={() => { setTab(t.key); setShowMfaStep(false); }}
                 style={{
-                  flex: 1, padding: '10px 0', border: 'none', cursor: 'pointer',
+                  flex: 1, padding: '8px 0', border: 'none', cursor: 'pointer',
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-                  fontFamily: 'var(--font-heading)', fontWeight: 700, fontSize: '0.85rem',
-                  borderRadius: 11,
-                  transition: 'all 0.22s ease',
-                  background: tab === t.key ? 'linear-gradient(135deg, var(--primary), var(--violet))' : 'transparent',
-                  color: tab === t.key ? '#fff' : 'var(--text-muted)',
-                  boxShadow: tab === t.key ? '0 4px 14px var(--primary-glow)' : 'none'
+                  fontWeight: 600, fontSize: '0.84rem',
+                  borderRadius: 4,
+                  background: tab === t.key ? 'var(--bg-secondary)' : 'transparent',
+                  color: tab === t.key ? 'var(--text-primary)' : 'var(--text-muted)',
+                  boxShadow: tab === t.key ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
                 }}>
                 {t.icon} {t.label}
               </button>
@@ -438,13 +410,13 @@ const AuthView = ({ setCurrentView }) => {
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {[
-                  { r: 'super_admin',       label: 'Super Admin',  color: 'var(--rose)',    bg: 'var(--rose-soft, #fee2e2)' },
-                  { r: 'institution_admin', label: 'Inst. Admin',  color: 'var(--violet)',  bg: 'var(--violet-soft, #ede9fe)' },
+                  { r: 'super_admin',       label: 'Super Admin',  color: 'var(--rose)',    bg: 'var(--rose-soft)'    },
+                  { r: 'institution_admin', label: 'Inst. Admin',  color: 'var(--primary)', bg: 'var(--primary-soft)' },
                   { r: 'student',           label: 'Student',      color: 'var(--cyan)',    bg: 'var(--cyan-soft)'    },
-                  { r: 'driver',            label: 'Driver',       color: 'var(--emerald)', bg: 'var(--emerald-soft)' }
+                  { r: 'driver',            label: 'Driver',       color: 'var(--amber)',   bg: 'var(--amber-soft)'   }
                 ].map(({ r, label, color, bg }) => (
-                  <button key={r} 
-                    style={{ flex: 1, minWidth: 80, padding: '7px 4px', fontSize: '0.72rem', borderRadius: 10, border: `1.5px solid ${color}33`, cursor: 'pointer', background: bg, color, fontWeight: 800, fontFamily: 'var(--font-heading)', transition: 'all 0.18s ease' }}
+                  <button key={r}
+                    style={{ flex: 1, minWidth: 80, padding: '7px 6px', fontSize: '0.72rem', borderRadius: 7, border: `1px solid ${color}33`, cursor: 'pointer', background: bg, color, fontWeight: 600, transition: 'all 0.14s ease' }}
                     disabled={loginLoading}
                     onClick={() => handleQuickLogin(r)}
                     onMouseEnter={e => { e.currentTarget.style.background = color; e.currentTarget.style.color = '#fff'; }}
@@ -658,9 +630,14 @@ const AuthView = ({ setCurrentView }) => {
             </>
           )}
 
-        </div>
-      </div>
-      <style>{`@media (max-width: 768px) { .login-banner { display: none !important; } }`}</style>
+        </section>
+      </main>
+
+      {/* ── Minimal Footer ── */}
+      <footer className="landing-footer">
+        <span>Campus Transit · Smart Institution Bus Management</span>
+        <span>Multi-Objective Routing · Live Attendance · Free Keyless Maps</span>
+      </footer>
     </div>
   );
 };

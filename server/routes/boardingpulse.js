@@ -353,7 +353,8 @@ router.get('/driver-forecast', protect, async (req, res) => {
 router.get('/admin-heatmap', protect, adminOnly, tenantScope, async (req, res) => {
   try {
     const weeks = Math.min(12, Math.max(1, parseInt(req.query.weeks || '4', 10)));
-    const since = new Date(Date.now() - weeks * 7 * 24 * 60 * 60 * 1000);
+    // Attendance.date is stored as "YYYY-MM-DD" string — must compare against string, NOT Date!
+    const sinceStr = new Date(Date.now() - weeks * 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
 
     // Students + their stops + assigned buses
     const students = await Student.find(req.institutionFilter)
@@ -369,7 +370,7 @@ router.get('/admin-heatmap', protect, adminOnly, tenantScope, async (req, res) =
     // Attendance records in window
     const records = await Attendance.find({
       studentId: { $in: studentIds },
-      date:      { $gte: since },
+      date:      { $gte: sinceStr },
     }).select('studentId date status');
 
     // Buses with capacity

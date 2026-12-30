@@ -9,32 +9,29 @@ import { AppContext } from '../context/AppContext';
 ChartJS.register(CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend);
 
 const FuelEfficiencyView = () => {
-  const { buses } = useContext(AppContext);
+  const { buses, theme } = useContext(AppContext);
 
-  // Use live bus data, fallback to empty if not loaded yet
-  const busLabels = buses.length > 0
-    ? buses.map(b => b.number)
-    : ['VL-A01', 'VL-A02', 'VL-B01', 'VL-C01'];
+  const busLabels  = buses.map(b => b.number);
+  const fuelLevels = buses.map(b => b.fuel ?? 100);
 
-  // Fuel level from live bus state (% remaining); compute relative consumption
-  // Lower fuel % on same route = higher consumption rate (estimated)
-  const fuelLevels = buses.length > 0
-    ? buses.map(b => b.fuel ?? 100)
-    : [82, 75, 56, 90];
-
-  // Color code: < 30% = red warning, < 50% = amber, else green
+  // Color code: < 30% = red warning, < 50% = amber, else indigo
   const barColors = fuelLevels.map(f =>
-    f < 30 ? 'rgba(239,68,68,0.7)' :
-    f < 50 ? 'rgba(245,158,11,0.7)' :
-             'rgba(99,102,241,0.65)'
+    f < 30 ? 'rgba(180,35,24,0.8)' :
+    f < 50 ? 'rgba(176,107,20,0.8)' :
+             'rgba(26,92,75,0.78)'
   );
 
   // Fleet stats derived from live data
-  const avgFuel      = buses.length > 0
+  const avgFuel       = buses.length > 0
     ? (buses.reduce((s, b) => s + (b.fuel ?? 100), 0) / buses.length).toFixed(1)
     : '—';
-  const lowFuelCount = buses.filter(b => (b.fuel ?? 100) < 30).length;
-  const totalOccupied = buses.reduce((s, b) => s + b.occupied, 0);
+  const lowFuelCount  = buses.filter(b => (b.fuel ?? 100) < 30).length;
+  const totalOccupied = buses.reduce((s, b) => s + (b.occupied || 0), 0);
+  const totalDistKm   = buses.reduce((s, b) => s + (Number(b.totalRouteDistanceKm) || 0), 0);
+  const estFuelLiters = totalDistKm > 0 ? (totalDistKm / 4.5).toFixed(1) : null;
+
+  const tickColor = theme === 'dark' ? '#c5c6bf' : '#434845';
+  const gridColor = theme === 'dark' ? 'rgba(197,198,191,0.10)' : 'rgba(67,72,69,0.10)';
 
   const fuelData = {
     labels: busLabels,
@@ -42,6 +39,7 @@ const FuelEfficiencyView = () => {
       label: 'Fuel Level (%)',
       data:  fuelLevels,
       backgroundColor: barColors,
+      borderRadius: 4,
       borderWidth: 0,
     }],
   };
@@ -53,10 +51,10 @@ const FuelEfficiencyView = () => {
     scales: {
       y: {
         min: 0, max: 100,
-        grid: { color: 'rgba(255,255,255,0.03)' },
-        ticks: { color: '#64748b', callback: v => `${v}%` },
+        grid: { color: gridColor },
+        ticks: { color: tickColor, callback: v => `${v}%` },
       },
-      x: { grid: { color: 'rgba(255,255,255,0.03)' }, ticks: { color: '#64748b' } },
+      x: { grid: { color: gridColor }, ticks: { color: tickColor } },
     },
   };
 
@@ -103,6 +101,18 @@ const FuelEfficiencyView = () => {
             <div className="detail-row">
               <span className="detail-label">Active Buses</span>
               <span className="detail-value">{buses.filter(b => b.status === 'On Route').length} / {buses.length}</span>
+            </div>
+            <div className="detail-row">
+              <span className="detail-label">Optimized Route Distance</span>
+              <span className="detail-value" style={{ color: 'var(--cyan)' }}>
+                {totalDistKm > 0 ? `${totalDistKm.toFixed(1)} km` : 'Run Route Optimizer'}
+              </span>
+            </div>
+            <div className="detail-row">
+              <span className="detail-label">Est. One-Way Fleet Fuel</span>
+              <span className="detail-value">
+                {estFuelLiters ? `~${estFuelLiters} L (at 4.5 km/L)` : '—'}
+              </span>
             </div>
           </div>
         </div>
