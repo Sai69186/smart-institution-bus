@@ -15,7 +15,7 @@ Endpoints:
 import os, time, joblib, traceback, math, datetime
 import numpy as np
 from flask import Flask, request, jsonify
-from flask_cors import CORS
+from flask_cors import CORS  # pyrefly: ignore[untyped-import]
 
 from models.route_optimizer import (
     nearest_neighbor_2opt,
@@ -57,7 +57,7 @@ def _safe_int(val, default: int = 0) -> int:
     if val is None or val == '':
         return default
     try:
-        return int(round(float(val)))
+        return round(float(val))
     except (TypeError, ValueError):
         return default
 
@@ -333,7 +333,7 @@ def estimate_stop_demand(
     raw_pred = available_pool * eff_rate
 
     # Cannot predict fewer students than already confirmed waiting at the stop
-    predicted = max(confirmed, int(round(raw_pred)))
+    predicted = max(confirmed, round(raw_pred))
     if base > 0:
         predicted = min(max(base, confirmed), predicted)
 
