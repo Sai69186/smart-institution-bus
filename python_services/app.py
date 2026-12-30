@@ -43,6 +43,16 @@ def _safe_float(val, default: float = 0.0) -> float:
         return default
 
 
+def _safe_opt_float(val) -> float | None:
+    if val is None or val == '':
+        return None
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _safe_int(val, default: int = 0) -> int:
     if val is None or val == '':
         return default
@@ -84,6 +94,7 @@ def load_models():
             _cache['stop_coords_lookup'] = joblib.load(stop_coords_path)
 
         try:
+            # pyrefly: ignore[missing-import]
             from tensorflow.keras.models import load_model as keras_load
             lstm_path = os.path.join(MODELS_DIR, 'lstm_model.keras')
             _cache['lstm'] = keras_load(lstm_path) if os.path.exists(lstm_path) else None
@@ -148,11 +159,11 @@ def encode_features(data: dict, models: dict) -> tuple:
     stop_lat = data.get('stop_lat')
     stop_lng = data.get('stop_lng')
 
-    b_lat = _safe_float(bus_lat, None)
-    b_lng = _safe_float(bus_lng, None)
-    s_lat = _safe_float(stop_lat, None)
-    s_lng = _safe_float(stop_lng, None)
-    if None not in (b_lat, b_lng, s_lat, s_lng):
+    b_lat = _safe_opt_float(bus_lat)
+    b_lng = _safe_opt_float(bus_lng)
+    s_lat = _safe_opt_float(stop_lat)
+    s_lng = _safe_opt_float(stop_lng)
+    if b_lat is not None and b_lng is not None and s_lat is not None and s_lng is not None:
         dist_km = haversine_km(b_lat, b_lng, s_lat, s_lng)
     else:
         dist_km = max(0.0, _safe_float(data.get('distance_km', data.get('stop_distance_km', 5.0)), 5.0))
@@ -261,7 +272,7 @@ def _dispatch_model(model_id: str, X: np.ndarray, models: dict) -> tuple:
 
 
 # ── Accuracy metric helpers ───────────────────────────────────────────────────
-def compute_accuracy(mae: float, mean_target: float = 20.0, r2: float = None) -> float:
+def compute_accuracy(mae: float, mean_target: float = 20.0, r2: float | None = None) -> float:
     denom = mean_target if mean_target and mean_target > 0 else 20.0
     mape_acc = max(50.0, min(99.9, 100.0 * (1.0 - mae / denom)))
     if r2 is not None and 0.0 <= r2 <= 1.0:
@@ -273,13 +284,13 @@ def compute_accuracy(mae: float, mean_target: float = 20.0, r2: float = None) ->
 # ── Student demand prediction helper ─────────────────────────────────────────
 def estimate_stop_demand(
     assigned_count: int,
-    historical_rate: float = None,
+    historical_rate: float | None = None,
     day_of_week: str = 'Monday',
     weather: str = 'Sunny',
     academic_period: str = 'Regular Semester',
     confirmed_checkins: int = 0,
     absent_today: int = 0,
-    bus_capacity: int = None,
+    bus_capacity: int | None = None,
 ) -> dict:
     """
     Predict expected number of students boarding at a stop.
@@ -485,7 +496,7 @@ def predict_demand():
         for s in stops:
             est = estimate_stop_demand(
                 assigned_count=s.get('assigned_count', 0),
-                historical_rate=_safe_float(s.get('historical_rate'), None),
+                historical_rate=_safe_opt_float(s.get('historical_rate')),
                 day_of_week=day_of_week,
                 weather=weather,
                 academic_period=academic_period,
@@ -557,8 +568,8 @@ def optimize_route():
 
         norm_stops = []
         for s in stops:
-            lat = _safe_float(s.get('lat'), None)
-            lng = _safe_float(s.get('lng'), None)
+            lat = _safe_opt_float(s.get('lat'))
+            lng = _safe_opt_float(s.get('lng'))
             if lat is None or lng is None:
                 return jsonify({'error': f'Stop "{s.get("name","?")}" has missing or invalid lat/lng.'}), 400
             norm_stops.append({**s, 'lat': lat, 'lng': lng})
@@ -569,8 +580,8 @@ def optimize_route():
 
         # Determine start stop
         gps_used = False
-        b_lat = _safe_float(bus_lat, None)
-        b_lng = _safe_float(bus_lng, None)
+        b_lat = _safe_opt_float(bus_lat)
+        b_lng = _safe_opt_float(bus_lng)
         if b_lat is not None and b_lng is not None:
             dists = [
                 haversine_km(b_lat, b_lng, s['lat'], s['lng'])
@@ -601,24 +612,16 @@ def optimize_route():
                 tf = round(tf * 1.10, 3)
 
         t0 = time.time()
-        kwargs = dict(
-            traffic_factor=tf,
-            bus_speed_kmh=bus_speed,
-            traffic_zones=traffic_zones,
-            traffic_avoidance=traffic_avoidance,
-            weights=weights,
-            bus_capacity=bus_capacity,
-        )
         if algo == 'Dijkstra':
-            result = dijkstra(stops, start_idx, dest_idx, **kwargs)
+            result = dijkstra(stops, start_idx, dest_idx, traffic_factor=tf, bus_speed_kmh=bus_speed, traffic_zones=traffic_zones, traffic_avoidance=traffic_avoidance, weights=weights, bus_capacity=bus_capacity)
         elif algo == 'AStar':
-            result = astar(stops, start_idx, dest_idx, **kwargs)
+            result = astar(stops, start_idx, dest_idx, traffic_factor=tf, bus_speed_kmh=bus_speed, traffic_zones=traffic_zones, traffic_avoidance=traffic_avoidance, weights=weights, bus_capacity=bus_capacity)
         elif algo == 'Genetic':
-            result = genetic_algorithm(stops, start_idx, dest_idx, **kwargs)
+            result = genetic_algorithm(stops, start_idx, dest_idx, traffic_factor=tf, bus_speed_kmh=bus_speed, traffic_zones=traffic_zones, traffic_avoidance=traffic_avoidance, weights=weights, bus_capacity=bus_capacity)
         elif algo == 'RL':
-            result = rl_qlearning(stops, start_idx, dest_idx, **kwargs)
+            result = rl_qlearning(stops, start_idx, dest_idx, traffic_factor=tf, bus_speed_kmh=bus_speed, traffic_zones=traffic_zones, traffic_avoidance=traffic_avoidance, weights=weights, bus_capacity=bus_capacity)
         else:
-            result = nearest_neighbor_2opt(stops, start_idx, dest_idx, **kwargs)
+            result = nearest_neighbor_2opt(stops, start_idx, dest_idx, traffic_factor=tf, bus_speed_kmh=bus_speed, traffic_zones=traffic_zones, traffic_avoidance=traffic_avoidance, weights=weights, bus_capacity=bus_capacity)
 
         result['compute_ms']       = round((time.time() - t0) * 1000, 1)
         result['base_traffic_factor'] = tf
@@ -652,8 +655,8 @@ def audit_route_endpoint():
 
         norm_stops = []
         for s in stops:
-            lat = _safe_float(s.get('lat'), None)
-            lng = _safe_float(s.get('lng'), None)
+            lat = _safe_opt_float(s.get('lat'))
+            lng = _safe_opt_float(s.get('lng'))
             if lat is None or lng is None:
                 return jsonify({'error': f'Stop "{s.get("name","?")}" has missing or invalid lat/lng.'}), 400
             norm_stops.append({**s, 'lat': lat, 'lng': lng})
