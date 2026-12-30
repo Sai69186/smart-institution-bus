@@ -8,7 +8,7 @@ const helmet           = require('helmet');
 const rateLimit        = require('express-rate-limit');
 const seedDemoUsers    = require('./seed');
 
-dotenv.config();
+dotenv.config({ path: require('path').join(__dirname, '.env') });
 
 // ── Startup validation ────────────────────────────────────────────────────────
 const REQUIRED_ENV = ['MONGO_URI', 'JWT_SECRET'];
@@ -128,6 +128,11 @@ io.on('connection', (socket) => {
     }
   });
 
+  // 4. Driver joins their bus-specific room for boarding pulse forecasts
+  socket.on('join_bus', (busNumber) => {
+    if (busNumber) socket.join(`bus:${busNumber}`);
+  });
+
   socket.on('disconnect', () => {});
 });
 
@@ -146,6 +151,7 @@ app.use('/api/boarding_stops', apiLimiter,  require('./routes/boardingStops'));
 app.use('/api/ai',             apiLimiter,  require('./routes/ai'));
 app.use('/api/allocation',     apiLimiter,  require('./routes/allocation'));
 app.use('/api/geocode',        apiLimiter,  require('./routes/geocode'));
+app.use('/api/boarding-pulse', apiLimiter,  require('./routes/boardingpulse'));
 
 // GPS push gets its own tighter limiter — applied at route level in buses.js
 // This export lets buses.js use it without a circular require

@@ -11,11 +11,11 @@ import { API_URL as API } from '../utils/config';
 const ROUTE_OPTIONS = [
   {
     label: 'Route A — Vadlamudi → Vignan LARA',
-    stops: ['Vadlamudi Bus Stand','Guntur Highway Gate','VLITS Main Gate','Vignan LARA — Main Campus']
+    stops: ['Guntur RTC Complex','Guntur Highway Gate','Vadlamudi Bus Stand','Vignan LARA — Main Campus']
   },
   {
     label: 'Route B — Tenali Road → Vignan LARA',
-    stops: ['Tenali Road Stop','Pedaparupudi Junction','Chebrolu Cross Roads','Vignan LARA — Main Campus']
+    stops: ['Tenali Bus Stand','Angalakuduru','Chebrolu Bus Stand','Vignan LARA — Main Campus']
   },
   {
     label: 'Route C — Kollipara → Vignan LARA',

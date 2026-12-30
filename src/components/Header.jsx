@@ -41,7 +41,6 @@ const Header = ({ currentView }) => {
       'boarding-point-mgmt':         'Boarding Point & Stop Allocation',
       'bus-mgmt':                    'Fleet & Bus Management',
       'driver-ops':                  'Driver Operations — Admin View',
-      'attendance-verification':     'Verification Gate (RFID / QR)',
       'realtime-analytics':          'Real-Time Utilization Analytics',
       'ai-analytics':                'AI Prediction Model Evaluation',
       'notifications-alerts':        'Notification & Broadcast Logs',
@@ -66,7 +65,7 @@ const Header = ({ currentView }) => {
       'student-feedback':            'Submit Feedback',
       'driver-dashboard':            'Driver Home Dashboard',
       'driver-interface':            'Stop Checklist & Operations',
-      'driver-boarding':             'Board Students — Scan',
+      'driver-boarding':             'Take Attendance — Scan & Mark',
       'driver-tracking':             'My Route Map',
       'driver-emergency':            'Emergency SOS Panel',
       'driver-notifications':        'My Notifications',
@@ -102,10 +101,7 @@ const Header = ({ currentView }) => {
   return (
     <header className="main-header">
       <div className="header-left">
-        <h1 className="header-title" style={{
-          background: 'linear-gradient(90deg, var(--text-primary) 0%, var(--primary) 100%)',
-          WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent', backgroundClip: 'text',
-        }}>
+        <h1 className="header-title">
           {getPageTitle()}
         </h1>
       </div>
@@ -127,8 +123,8 @@ const Header = ({ currentView }) => {
               </span>
             )}
             {sourceLabel && (
-              <span style={{ fontSize: '0.58rem', color: 'var(--emerald)', fontWeight: 700 }}>
-                {weatherSource === 'loading' ? '…' : '📡'}
+              <span style={{ fontSize: '0.62rem', color: 'var(--emerald)', fontWeight: 600 }}>
+                {weatherSource === 'loading' ? '…' : 'Live'}
               </span>
             )}
           </div>
@@ -235,8 +231,8 @@ const Header = ({ currentView }) => {
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center',
                   marginBottom: 14, borderBottom: '1px solid var(--card-border)', paddingBottom: 10 }}>
-                  <span style={{ fontSize: '0.88rem', fontWeight: 700, fontFamily: 'var(--font-heading)' }}>
-                    🔔 Notifications
+                  <span style={{ fontSize: '0.86rem', fontWeight: 600 }}>
+                    Notifications
                   </span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <span style={{ fontSize: '0.7rem', background: 'var(--primary-soft)', color: 'var(--primary)',

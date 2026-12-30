@@ -33,13 +33,17 @@ router.post('/log', protect, async (req, res) => {
     let errorMins = null;
     if (actualTime && actualTime !== '--:--') {
       const toMinutes = (t) => {
-        const [time, period] = t.split(' ');
-        let [h, m] = time.split(':').map(Number);
+        const m = String(t).trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+        if (!m) return NaN;
+        let h = parseInt(m[1], 10);
+        const mins = parseInt(m[2], 10);
+        const period = m[3].toUpperCase();
         if (period === 'PM' && h !== 12) h += 12;
         if (period === 'AM' && h === 12) h = 0;
-        return h * 60 + m;
+        return h * 60 + mins;
       };
-      try { errorMins = toMinutes(actualTime) - toMinutes(predictedTime); } catch { errorMins = null; }
+      const diff = toMinutes(actualTime) - toMinutes(predictedTime);
+      errorMins = Number.isFinite(diff) ? diff : null;
     }
 
     const log = await PredictionLog.create({
@@ -104,7 +108,7 @@ router.get('/student/:studentId', protect, async (req, res) => {
 // Computes average signed prediction error over the last N days, optionally
 // filtered by weather. Frontend uses this to bias-correct raw ML predictions.
 // Query: ?days=14&weather=Rainy
-router.get('/adjustment/:stop', protect, async (req, res) => {
+router.get('/adjustment/:stop', protect, tenantScope, async (req, res) => {
   try {
     const stop    = decodeURIComponent(req.params.stop);
     const days    = parseInt(req.query.days) || 14;
@@ -114,7 +118,7 @@ router.get('/adjustment/:stop', protect, async (req, res) => {
     since.setDate(since.getDate() - days);
     const sinceStr = since.toISOString().split('T')[0];
 
-    const filter = { stop, date: { $gte: sinceStr }, errorMins: { $ne: null } };
+    const filter = { ...req.institutionFilter, stop, date: { $gte: sinceStr }, errorMins: { $ne: null } };
     if (weather) filter.weather = weather;
 
     const logs = await PredictionLog.find(filter);
@@ -134,7 +138,7 @@ router.get('/adjustment/:stop', protect, async (req, res) => {
 
 // ── GET /api/predictions/accuracy ────────────────────────────────────────────
 // Query: ?days=30 (default 30)
-router.get('/accuracy', protect, async (req, res) => {
+router.get('/accuracy', protect, tenantScope, async (req, res) => {
   try {
     const days  = parseInt(req.query.days) || 30;
     const since = new Date();
@@ -142,6 +146,7 @@ router.get('/accuracy', protect, async (req, res) => {
     const sinceStr = since.toISOString().split('T')[0];
 
     const logs = await PredictionLog.find({
+      ...req.institutionFilter,
       date:      { $gte: sinceStr },
       errorMins: { $ne: null },
     });

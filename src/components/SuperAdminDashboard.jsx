@@ -3,9 +3,11 @@ import {
   Building2, Plus,
   RefreshCw, Trash2, Edit3,
   PauseCircle, PlayCircle, MinusCircle,
+  Sparkles, Bot,
 } from 'lucide-react';
 import { AppContext } from '../context/AppContext';
 import { API_URL as API } from '../utils/config';
+import SuperAdminAIBot from './SuperAdminAIBot';
 
 // ── Shared form fields (used in both Create and Edit modals) ──────────────────
 const InstitutionFields = ({ values, onChange }) => (
@@ -73,6 +75,7 @@ const SuperAdminDashboard = ({ setCurrentView }) => {
 
   const [institutions, setInstitutions] = useState([]);
   const [loading,      setLoading]      = useState(false);
+  const [showAIBot,    setShowAIBot]    = useState(true);
 
   // ── Create modal ──────────────────────────────────────────────────────────
   const [showCreate, setShowCreate] = useState(false);
@@ -243,15 +246,41 @@ const SuperAdminDashboard = ({ setCurrentView }) => {
             Manage all registered institutions on the platform
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <button
+            className={`btn ${showAIBot ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setShowAIBot(!showAIBot)}
+            style={{
+              background: showAIBot
+                ? 'linear-gradient(135deg, var(--violet), var(--cyan))'
+                : undefined,
+              border: showAIBot ? 'none' : undefined,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            <Bot size={16} />
+            <span>{showAIBot ? 'Hide AI Bot' : 'AI Automation Bot'}</span>
+            <Sparkles size={13} style={{ color: 'var(--amber)' }} />
+          </button>
           <button className="btn btn-secondary" onClick={fetchInstitutions} disabled={loading}>
             <RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> Refresh
           </button>
           <button className="btn btn-primary" onClick={() => { setCreateForm(EMPTY_CREATE); setShowCreate(true); }}>
-            <Plus size={15} /> Add Institution
+            <Plus size={15} /> Add Manual
           </button>
         </div>
       </div>
+
+      {/* ── Autonomous SuperAdmin AI Bot ── */}
+      {showAIBot && (
+        <SuperAdminAIBot
+          token={token}
+          onInstitutionCreated={fetchInstitutions}
+          onClose={() => setShowAIBot(false)}
+        />
+      )}
 
       {/* Stats */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 14, marginBottom: 24 }}>

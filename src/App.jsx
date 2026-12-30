@@ -39,6 +39,8 @@ const SuperAdminDashboard       = lazy(() => import('./components/SuperAdminDash
 const InstitutionAdminDashboard = lazy(() => import('./components/InstitutionAdminDashboard'));
 const ChangePasswordView        = lazy(() => import('./components/ChangePasswordView'));
 const SafetyRiskView            = lazy(() => import('./components/SafetyRiskView'));
+const SmartBoardingPulseView    = lazy(() => import('./components/SmartBoardingPulseView'));
+const AITransitAssistant        = lazy(() => import('./components/AITransitAssistant'));
 
 // Minimal inline fallback shown while a lazy chunk is loading
 const ViewLoader = () => (
@@ -160,8 +162,17 @@ const AppContent = () => {
         if (guard(ADMIN_ROLES)) return null;
         return <DriverInterfaceView />;
       case 'attendance-verification':
-        if (guard(ADMIN_ROLES)) return null;
-        return <AttendanceVerificationView />;
+        // Attendance taking belongs in the Driver Portal; Institution Admins view reports instead.
+        if (role === 'driver') {
+          setCurrentView('driver-boarding');
+          return null;
+        }
+        if (role === 'institution_admin') {
+          setCurrentView('reports');
+          return null;
+        }
+        guard(DRIVER_ROLES, 'reports');
+        return null;
       case 'realtime-analytics':
         if (guard(ADMIN_ROLES)) return null;
         return <RealTimeAnalyticsView />;
@@ -186,6 +197,9 @@ const AppContent = () => {
       case 'safety-risk':
         if (guard(ADMIN_ROLES)) return null;
         return <SafetyRiskView />;
+      case 'boarding-pulse':
+        if (guard(ADMIN_ROLES)) return null;
+        return <SmartBoardingPulseView />;
       case 'prediction-history':
         if (guard(ADMIN_ROLES)) return null;
         return <PredictionHistoryView />;
@@ -221,6 +235,9 @@ const AppContent = () => {
       case 'student-feedback':
         if (guard(STUDENT_ROLES)) return null;
         return <FeedbackView studentOnly />;
+      case 'student-boarding-pulse':
+        if (guard(STUDENT_ROLES)) return null;
+        return <SmartBoardingPulseView />;
 
       // ── DRIVER views ────────────────────────────────────────────
       case 'driver-dashboard':
@@ -244,11 +261,17 @@ const AppContent = () => {
       case 'driver-feedback':
         if (guard(DRIVER_ROLES)) return null;
         return <FeedbackView />;
+      case 'driver-boarding-pulse':
+        if (guard(DRIVER_ROLES)) return null;
+        return <SmartBoardingPulseView />;
 
       // ── SHARED views (all authenticated roles) ─────────────────
       case 'settings':
         if (guard(ALL_AUTH)) return null;
         return <SettingsView setCurrentView={setCurrentView} />;
+      case 'ai-assistant':
+        if (guard(ALL_AUTH)) return null;
+        return <AITransitAssistant currentView={currentView} />;
 
       default:
         return <AuthView setCurrentView={setCurrentView} />;
@@ -260,23 +283,34 @@ const AppContent = () => {
       {/* Offline / back-online banner — fixed top */}
       <OfflineBanner />
 
-      {/* Sidebar Navigation */}
-      <Sidebar currentView={currentView} setCurrentView={setCurrentView} />
-
-      {/* Main Content Area */}
-      <div className="main-viewport">
-        {/* Top Header bar */}
-        <Header currentView={currentView} />
-
-        {/* Selected Page View */}
-        <div className="content-area">
-          <ErrorBoundary key={currentView}>
-            <Suspense fallback={<ViewLoader />}>
-              {renderActiveView()}
-            </Suspense>
+      {!currentUser ? (
+        /* Full-viewport Landing & Sign-In page — no empty sidebar or "System Locked" header */
+        <div style={{ flex: 1, width: '100%', height: '100vh', overflowY: 'auto', overflowX: 'hidden' }}>
+          <ErrorBoundary key="auth-landing">
+            <AuthView setCurrentView={setCurrentView} />
           </ErrorBoundary>
         </div>
-      </div>
+      ) : (
+        <>
+          {/* Sidebar Navigation */}
+          <Sidebar currentView={currentView} setCurrentView={setCurrentView} />
+
+          {/* Main Content Area */}
+          <div className="main-viewport">
+            {/* Top Header bar */}
+            <Header currentView={currentView} />
+
+            {/* Selected Page View */}
+            <div className="content-area">
+              <ErrorBoundary key={currentView}>
+                <Suspense fallback={<ViewLoader />}>
+                  {renderActiveView()}
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Global Toast Alert Overlay — auto-dismissing */}
       <div className="toast-container">

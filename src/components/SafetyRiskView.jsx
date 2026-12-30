@@ -3,8 +3,9 @@ import { AppContext } from '../context/AppContext';
 import {
   ShieldAlert, AlertTriangle, AlertOctagon, CheckCircle,
   RefreshCw, Gauge, UserX, UserCheck, Clock, MapPin,
-  TrendingUp, Activity, Eye, BellOff, Filter, ChevronDown,
+  TrendingUp, Activity, Eye, BellOff, Filter, ChevronDown, Sparkles
 } from 'lucide-react';
+import RiskExplanation from './RiskExplanation';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 const riskColor = (score) =>
@@ -259,6 +260,7 @@ const SafetyRiskView = () => {
       <div style={{ display: 'flex', gap: 6, borderBottom: '1px solid var(--card-border)', paddingBottom: 0 }}>
         {[
           { id: 'overview',  label: 'Fleet Risk Overview' },
+          { id: 'ai-risk',   label: '✨ AI Risk Explanation' },
           { id: 'events',    label: `Event Log ${unackDb > 0 ? `(${unackDb} new)` : ''}` },
           { id: 'suspended', label: `Suspensions${suspCount > 0 ? ` (${suspCount})` : ''}` },
         ].map(t => (
@@ -276,6 +278,15 @@ const SafetyRiskView = () => {
           </button>
         ))}
       </div>
+
+      {/* ══════════════════════════════════════════════════════════════════════
+          TAB: AI Risk Explanation
+      ══════════════════════════════════════════════════════════════════════ */}
+      {tab === 'ai-risk' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <RiskExplanation />
+        </div>
+      )}
 
       {/* ══════════════════════════════════════════════════════════════════════
           TAB: Fleet Risk Overview

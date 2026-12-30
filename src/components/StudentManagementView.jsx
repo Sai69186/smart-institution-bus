@@ -323,7 +323,7 @@ const StudentManagementView = ({ setCurrentView }) => {
             Student Management
           </h2>
           <p style={{ margin: '4px 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-            {students.length} registered · {students.filter(s => s.assignedBus).length} bus-assigned · Vignan's LARA
+            {students.length} registered · {students.filter(s => s.assignedBus).length} bus-assigned
           </p>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>

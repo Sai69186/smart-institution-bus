@@ -1,11 +1,12 @@
 import React, { useContext, useState, useEffect, useCallback } from 'react';
 import { AppContext } from '../context/AppContext';
-import { QrCode, CreditCard, Scan, CheckCircle, Clock, Search, RefreshCw } from 'lucide-react';
+import { QrCode, CreditCard, Scan, CheckCircle, UserX, RefreshCw } from 'lucide-react';
+import StudentBusBoardingScene from './StudentBusBoardingScene';
 
 import { API_URL as API } from '../utils/config';
 
 const AttendanceVerificationView = () => {
-  const { boardStudent, currentUser, triggerToast } = useContext(AppContext);
+  const { boardStudent, markStudentAbsent, currentUser, triggerToast } = useContext(AppContext);
 
   // Fetch students from DB instead of relying on mock context state
   const [students,          setStudents]          = useState([]);
@@ -13,6 +14,7 @@ const AttendanceVerificationView = () => {
   const [selectedStudentId, setSelectedStudentId] = useState('');
   const [activeTab,         setActiveTab]         = useState('qr');
   const [isScanning,        setIsScanning]        = useState(false);
+  const [markingAbsent,     setMarkingAbsent]     = useState(false);
   const [scanResult,        setScanResult]        = useState(null);
 
   const fetchStudents = useCallback(async () => {
@@ -46,25 +48,40 @@ const AttendanceVerificationView = () => {
     s => (s.studentId || s._id?.toString()) === selectedStudentId
   );
 
-  const executeSimulation = (method) => {
+  const executeSimulation = (label, apiMethod = 'manual') => {
     if (!currentStudent) return;
     const sid = currentStudent.studentId || currentStudent._id?.toString();
     setIsScanning(true);
     setScanResult(null);
 
-    setTimeout(() => {
+    setTimeout(async () => {
+      const ok = await boardStudent(sid, currentStudent.pickupPoint || '', apiMethod);
       setIsScanning(false);
-      boardStudent(sid);
-      setScanResult({
-        name:   currentStudent.name,
-        bus:    currentStudent.assignedBus || '—',
-        time:   new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        method: method
-      });
-      // Refresh list so status updates reflect immediately
-      fetchStudents();
-    }, 1500);
+      if (ok) {
+        setScanResult({
+          name:   currentStudent.name,
+          bus:    currentStudent.assignedBus || '—',
+          time:   new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          method: label
+        });
+        await fetchStudents();
+      }
+    }, 800);
   };
+
+  const handleMarkAbsent = async () => {
+    if (!currentStudent) return;
+    const sid = currentStudent.studentId || currentStudent._id?.toString();
+    setMarkingAbsent(true);
+    setScanResult(null);
+    const ok = await markStudentAbsent(sid);
+    setMarkingAbsent(false);
+    if (ok) await fetchStudents();
+  };
+
+  const boardedCount = students.filter(s => s.attendanceStatus === 'Boarded').length;
+  const absentCount  = students.filter(s => s.attendanceStatus === 'Absent').length;
+  const waitingCount = students.filter(s => s.attendanceStatus !== 'Boarded' && s.attendanceStatus !== 'Absent').length;
 
   return (
     <div className="two-col-grid">
@@ -74,8 +91,25 @@ const AttendanceVerificationView = () => {
         
         {/* Selector card */}
         <div className="glass-card">
-          <h3 className="glass-card-title">Select Student to Board</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '16px' }}>Select profile to simulate boarding scan sequence</p>
+          <h3 className="glass-card-title">Take Bus Attendance</h3>
+          <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginBottom: '14px' }}>
+            Scan or mark each student on your route. Attendance reports are sent automatically to your Institution Admin.
+          </p>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 10, marginBottom: 16 }}>
+            <div style={{ padding: '10px 8px', background: 'var(--bg-tertiary)', borderRadius: 8, textAlign: 'center' }}>
+              <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Boarded</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--emerald)' }}>{boardedCount}</div>
+            </div>
+            <div style={{ padding: '10px 8px', background: 'var(--bg-tertiary)', borderRadius: 8, textAlign: 'center' }}>
+              <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Absent</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--rose)' }}>{absentCount}</div>
+            </div>
+            <div style={{ padding: '10px 8px', background: 'var(--bg-tertiary)', borderRadius: 8, textAlign: 'center' }}>
+              <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Waiting</div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 700, color: 'var(--amber)' }}>{waitingCount}</div>
+            </div>
+          </div>
           
           <div className="form-group">
             <label className="form-label">Student Profile</label>
@@ -86,21 +120,40 @@ const AttendanceVerificationView = () => {
               </div>
             ) : students.length === 0 ? (
               <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', padding: '8px 0' }}>
-                No students found. Add students in Student Management first.
+                No students assigned to your bus yet.
               </div>
             ) : (
-              <select
-                className="form-input"
-                value={selectedStudentId}
-                onChange={(e) => { setSelectedStudentId(e.target.value); setScanResult(null); }}
-                style={{ width: '100%' }}
-              >
-                {students.map(s => (
-                  <option key={s._id} value={s.studentId || s._id}>
-                    {s.name} ({s.studentId}) — {s.attendanceStatus}
-                  </option>
-                ))}
-              </select>
+              <>
+                <select
+                  className="form-input"
+                  value={selectedStudentId}
+                  onChange={(e) => { setSelectedStudentId(e.target.value); setScanResult(null); }}
+                  style={{ width: '100%' }}
+                >
+                  {students.map(s => (
+                    <option key={s._id} value={s.studentId || s._id}>
+                      {s.name} ({s.studentId}) — {s.attendanceStatus}
+                    </option>
+                  ))}
+                </select>
+                {currentStudent && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, gap: 10 }}>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                      Stop: <strong style={{ color: 'var(--text-primary)' }}>{currentStudent.pickupPoint || '—'}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ color: 'var(--rose)', padding: '6px 12px', fontSize: '0.78rem' }}
+                      onClick={handleMarkAbsent}
+                      disabled={isScanning || markingAbsent || currentStudent.attendanceStatus === 'Absent'}
+                    >
+                      <UserX size={14} />
+                      {markingAbsent ? 'Saving...' : currentStudent.attendanceStatus === 'Absent' ? 'Marked Absent' : 'Mark Absent'}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -142,8 +195,8 @@ const AttendanceVerificationView = () => {
                 </div>
                 <button 
                   className="btn btn-primary" 
-                  onClick={() => executeSimulation('QR Scan')}
-                  disabled={isScanning || currentStudent?.attendanceStatus === 'Boarded'}
+                  onClick={() => executeSimulation('QR Scan', 'qr')}
+                  disabled={isScanning || !currentStudent || currentStudent?.attendanceStatus === 'Boarded'}
                 >
                   {isScanning ? 'Reading QR Matrix...' : 'Simulate QR Scan'}
                 </button>
@@ -165,8 +218,8 @@ const AttendanceVerificationView = () => {
                 </div>
                 <button 
                   className="btn btn-cyan" 
-                  onClick={() => executeSimulation('RFID Tap')}
-                  disabled={isScanning || currentStudent?.attendanceStatus === 'Boarded'}
+                  onClick={() => executeSimulation('RFID Tap', 'auto')}
+                  disabled={isScanning || !currentStudent || currentStudent?.attendanceStatus === 'Boarded'}
                 >
                   {isScanning ? 'Detecting RFID Signal...' : 'Simulate RFID Tap'}
                 </button>
@@ -209,8 +262,8 @@ const AttendanceVerificationView = () => {
                 <button 
                   className="btn btn-secondary" 
                   style={{ border: '1px solid var(--primary)' }}
-                  onClick={() => executeSimulation('Face Recognition')}
-                  disabled={isScanning || currentStudent?.attendanceStatus === 'Boarded'}
+                  onClick={() => executeSimulation('Face Recognition', 'auto')}
+                  disabled={isScanning || !currentStudent || currentStudent?.attendanceStatus === 'Boarded'}
                 >
                   {isScanning ? 'Analyzing Biometrics...' : 'Simulate Face Scan'}
                 </button>
@@ -222,8 +275,11 @@ const AttendanceVerificationView = () => {
       </div>
 
       {/* Verification Logs / History */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
         
+        {/* Animated Student Boarding Live Simulation */}
+        <StudentBusBoardingScene isLoggingIn={isScanning} />
+
         {/* Scan Result Dialog */}
         {scanResult && (
           <div className="glass-card" style={{ borderLeft: '4px solid var(--emerald)', background: 'rgba(16, 185, 129, 0.04)' }}>

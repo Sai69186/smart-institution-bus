@@ -10,6 +10,7 @@ const ReportsView = () => {
   } = useContext(AppContext);
 
   const [reportType,  setReportType]  = useState('attendance');
+  const [reportDate,  setReportDate]  = useState(() => new Date().toISOString().split('T')[0]);
   const [loading,     setLoading]     = useState(false);
   const [reportData,  setReportData]  = useState(null);
   const [exporting,   setExporting]   = useState(false);
@@ -18,7 +19,7 @@ const ReportsView = () => {
     setLoading(true);
     setReportData(null);
     let data = null;
-    if (reportType === 'attendance')    data = await fetchAttendanceSummary();
+    if (reportType === 'attendance')    data = await fetchAttendanceSummary(reportDate);
     else if (reportType === 'route')    data = await fetchRoutePerformance(30);
     else if (reportType === 'feedback') data = await fetchFeedbackSummary();
     else if (reportType === 'ai')       data = await fetchAIModelStats();
@@ -26,7 +27,7 @@ const ReportsView = () => {
     setLoading(false);
   };
 
-  useEffect(() => { loadReport(); }, [reportType]);
+  useEffect(() => { loadReport(); }, [reportType, reportDate]);
 
   // CSV export of current report data
   const handleExport = () => {
@@ -63,15 +64,19 @@ const ReportsView = () => {
       </div>
       <div className="table-container">
         <table className="custom-table">
-          <thead><tr><th>Bus</th><th>Boarded</th><th>Absent</th></tr></thead>
+          <thead><tr><th>Bus</th><th>Driver</th><th>Boarded</th><th>Absent</th></tr></thead>
           <tbody>
             {(d.perBus || []).map(b => (
               <tr key={b.busNumber}>
                 <td style={{ fontWeight: 700, color: 'var(--primary)' }}>{b.busNumber}</td>
+                <td style={{ color: 'var(--text-secondary)' }}>{b.driverName || 'Unassigned'}</td>
                 <td style={{ color: 'var(--emerald)', fontWeight: 700 }}>{b.boarded}</td>
                 <td style={{ color: 'var(--rose)' }}>{b.absent}</td>
               </tr>
             ))}
+            {(!d.perBus || d.perBus.length === 0) && (
+              <tr><td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '24px 12px' }}>No attendance submitted by drivers for {d.date || reportDate} yet.</td></tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -182,6 +187,17 @@ const ReportsView = () => {
                 <option value="ai">AI Model Accuracy</option>
               </select>
             </div>
+            {reportType === 'attendance' && (
+              <div className="form-group">
+                <label className="form-label">Attendance Date</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  value={reportDate}
+                  onChange={e => setReportDate(e.target.value)}
+                />
+              </div>
+            )}
             <button className="btn btn-secondary" style={{ width: '100%' }} onClick={loadReport} disabled={loading}>
               <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
               {loading ? 'Loading...' : 'Refresh Report'}
@@ -198,7 +214,9 @@ const ReportsView = () => {
       <div className="glass-card" style={{ display: 'flex', flexDirection: 'column' }}>
         <h3 className="glass-card-title" style={{ marginBottom: 4 }}>{titles[reportType]}</h3>
         <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 20 }}>
-          Live data from database
+          {reportType === 'attendance'
+            ? `Submitted live from the Driver Portal · Date: ${reportData?.date || reportDate}`
+            : 'Live data from database'}
         </p>
 
         {loading && (

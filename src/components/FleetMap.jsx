@@ -9,6 +9,8 @@ import {
   Polyline, useMap, CircleMarker
 } from 'react-leaflet';
 import { STOP_COORDS, AppContext } from '../context/AppContext';
+import { FREE_TILE_LAYERS, DEFAULT_LIGHT_TILE, DEFAULT_DARK_TILE, googleMapsDirectionsUrl } from '../utils/mapTiles';
+import MapStyleToggle from './MapStyleToggle';
 import 'leaflet/dist/leaflet.css';
 
 // ── OSRM public demo server (swap for self-hosted in production) ──────────────
@@ -77,7 +79,7 @@ const makeStopIcon = (isHighlighted) => L.divIcon({
   html: `<div style="
     width:${isHighlighted ? 18 : 12}px;height:${isHighlighted ? 18 : 12}px;
     border-radius:50%;
-    background:${isHighlighted ? '#6366f1' : '#10b981'};
+    background:${isHighlighted ? '#1a5c4b' : '#217346'};
     border:2.5px solid #fff;
     box-shadow:0 2px 6px rgba(0,0,0,0.3);
   "></div>`,
@@ -96,24 +98,24 @@ const AutoPan = ({ center }) => {
 
 // ── Bus colour by status ───────────────────────────────────────────────────────
 const busColor = (status) => {
-  if (status === 'Emergency') return '#ef4444';
-  if (status === 'Delayed')   return '#f59e0b';
-  if (status === 'On Route')  return '#06b6d4';
-  return '#6366f1';
+  if (status === 'Emergency') return '#b42318';
+  if (status === 'Delayed')   return '#b06b14';
+  if (status === 'On Route')  return '#1a5c4b';
+  return '#495057';
 };
 
-// ── Route colours — distinct palette for easy identification ────────────────
+// ── Route colours — classic transit-authority palette ────────────────────────
 const ROUTE_COLORS = [
-  '#6366f1',  // indigo   — Route A
-  '#06b6d4',  // cyan     — Route B
-  '#10b981',  // emerald  — Route C
-  '#f59e0b',  // amber    — Route D
-  '#ec4899',  // pink     — Route E
-  '#f97316',  // orange   — Route F
-  '#8b5cf6',  // violet   — Route G
-  '#ef4444',  // red      — Route H
-  '#14b8a6',  // teal     — Route I
-  '#84cc16',  // lime     — Route J
+  '#1a5c4b',  // forest green
+  '#2b6a73',  // slate teal
+  '#b06b14',  // amber ochre
+  '#9f3a5b',  // burgundy
+  '#495057',  // charcoal slate
+  '#217346',  // sage green
+  '#8c4a27',  // terracotta
+  '#b42318',  // brick crimson
+  '#5c6b57',  // olive
+  '#3f5a6b',  // steel teal
 ];
 
 /**
@@ -136,7 +138,19 @@ const FleetMap = ({
   singleBus = false,
 }) => {
   // Merge DB coords (admin-configured) over static STOP_COORDS fallback
-  const { dbStopCoords = {} } = useContext(AppContext);
+  const { dbStopCoords = {}, campusLocation, theme } = useContext(AppContext);
+  const [mapStyle, setMapStyle] = useState(() => (theme === 'dark' ? DEFAULT_DARK_TILE : DEFAULT_LIGHT_TILE));
+
+  // Auto-sync free map theme when user switches light/dark (unless on satellite or detailed)
+  useEffect(() => {
+    setMapStyle(prev => {
+      if (prev === 'satellite' || prev === 'osm') return prev;
+      return theme === 'dark' ? DEFAULT_DARK_TILE : DEFAULT_LIGHT_TILE;
+    });
+  }, [theme]);
+
+  const activeTile = FREE_TILE_LAYERS[mapStyle] || FREE_TILE_LAYERS.street;
+
   const resolveCoord = useCallback((name) =>
     dbStopCoords[name] || STOP_COORDS[name] || null
   , [dbStopCoords]);
@@ -244,7 +258,11 @@ const FleetMap = ({
     }
   }, [visibleBuses.map(b => b.id).join(',')]); // re-run when bus list changes
 
-  // Map center — follow selected bus live GPS, else first known stop, else AP default
+  // Map center — follow selected bus live GPS, else first known stop, else active institution campus
+  const fallbackCenter = campusLocation?.lat && campusLocation?.lng
+    ? [campusLocation.lat, campusLocation.lng]
+    : [16.2328, 80.5501];
+
   const center = useMemo(() => {
     if (selectedBus?.gpsLat && selectedBus?.gpsLng)
       return [selectedBus.gpsLat, selectedBus.gpsLng];
@@ -252,11 +270,13 @@ const FleetMap = ({
       const first = resolveCoord(selectedBus.stopSequence[0]);
       if (first) return [first.lat, first.lng];
     }
-    return [16.2345, 80.5613];
-  }, [selectedBus?.gpsLat, selectedBus?.gpsLng, resolveCoord]);
+    return fallbackCenter;
+  }, [selectedBus?.gpsLat, selectedBus?.gpsLng, selectedBus?.stopSequence, resolveCoord, fallbackCenter[0], fallbackCenter[1]]);
 
   return (
-    <div style={{ width: '100%', height, borderRadius: 16, overflow: 'hidden', position: 'relative' }}>
+    <div style={{ width: '100%', height, borderRadius: 14, overflow: 'hidden', position: 'relative', border: '1px solid var(--card-border)' }}>
+      <MapStyleToggle styleId={mapStyle} onChange={setMapStyle} />
+
       <MapContainer
         center={center}
         zoom={zoom}
@@ -264,10 +284,12 @@ const FleetMap = ({
         scrollWheelZoom
         zoomControl
       >
-        {/* ── Tile layers ── */}
+        {/* ── 100% Free, Keyless Tile Layer (Esri Street / OSM / Satellite / Dark) ── */}
         <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          key={activeTile.id}
+          attribution={activeTile.attribution}
+          url={activeTile.url}
+          className={activeTile.className || ''}
         />
 
         {/* Auto-follow selected bus */}
@@ -279,10 +301,10 @@ const FleetMap = ({
           const isSelected = bus.id === selectedBusId;
           const color      = ROUTE_COLORS[busIdx % ROUTE_COLORS.length];
 
-          // Bus position: real GPS if available, else first stop
+          // Bus position: real GPS if available, else first stop, else active campus
           const busPos = bus.gpsLat && bus.gpsLng
             ? [bus.gpsLat, bus.gpsLng]
-            : (routePath[0] || [16.2345, 80.5613]);
+            : (routePath[0] || fallbackCenter);
 
           return (
             <React.Fragment key={bus.id}>
@@ -385,6 +407,14 @@ const FleetMap = ({
                         📡 GPS: {bus.gpsLat.toFixed(4)}°N, {bus.gpsLng.toFixed(4)}°E
                       </div>
                     )}
+                    <a
+                      href={googleMapsDirectionsUrl(busPos[0], busPos[1], `Bus ${bus.number}`)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ display: 'inline-block', marginTop: 6, fontSize: '0.72rem', fontWeight: 700, color: '#4f46e5' }}
+                    >
+                      Open in Google Maps ↗
+                    </a>
                   </div>
                 </Popup>
               </Marker>
@@ -401,12 +431,12 @@ const FleetMap = ({
           );
         })}
 
-        {/* Campus terminus marker — uses last stop of selected bus, not hardcoded */}
+        {/* Campus terminus marker — uses active institution's campusLocation */}
         {(() => {
-          if (!selectedBus?.stopSequence?.length) return null;
-          const lastStop = selectedBus.stopSequence[selectedBus.stopSequence.length - 1];
-          const coord = resolveCoord(lastStop);
-          if (!coord) return null;
+          const lastStop = selectedBus?.stopSequence?.[selectedBus.stopSequence.length - 1];
+          const coord = (lastStop && resolveCoord(lastStop)) || campusLocation;
+          const label = lastStop || campusLocation?.name || 'Main Campus';
+          if (!coord?.lat || !coord?.lng) return null;
           return (
             <Marker
               position={[coord.lat, coord.lng]}
@@ -418,8 +448,16 @@ const FleetMap = ({
             >
               <Popup>
                 <div style={{ fontWeight: 700, fontFamily: 'Inter, sans-serif' }}>
-                  🏁 {lastStop}<br/>
-                  <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Final destination</span>
+                  🏁 {label}<br/>
+                  <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Final destination</span><br/>
+                  <a
+                    href={googleMapsDirectionsUrl(coord.lat, coord.lng, label)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ fontSize: '0.72rem', color: '#4f46e5', fontWeight: 600 }}
+                  >
+                    Open in Google Maps ↗
+                  </a>
                 </div>
               </Popup>
             </Marker>

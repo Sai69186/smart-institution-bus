@@ -88,8 +88,9 @@ export const getPredictedBoardingTime = ({
       let [h, m] = timePart.split(':').map(Number);
       if (period === 'PM' && h !== 12) h += 12;
       if (period === 'AM' && h === 12) h = 0;
-      const total = h * 60 + m + adjustmentMins;
-      const fh    = Math.floor(total / 60) % 24;
+      const rawTotal = Math.round(h * 60 + m + adjustmentMins);
+      const total = ((rawTotal % 1440) + 1440) % 1440;
+      const fh    = Math.floor(total / 60);
       const fm    = total % 60;
       const ap    = fh >= 12 ? 'PM' : 'AM';
       const dh    = fh % 12 === 0 ? 12 : fh % 12;
@@ -122,10 +123,11 @@ export const getPredictedBoardingTime = ({
   let [h, m] = timePart.split(':').map(Number);
   if (period === 'PM' && h !== 12) h += 12;
   if (period === 'AM' && h === 12) h = 0;
-  let total = h * 60 + m + weatherDelayMins(weather) + (adjustmentMins || 0);
-  if (academicPeriod === 'Exam Week') total -= 3;
-  if (dayOfWeek === 'Monday') total += 2;
-  const fh = Math.floor(total / 60) % 24;
+  let rawTotal = Math.round(h * 60 + m + weatherDelayMins(weather) + (adjustmentMins || 0));
+  if (academicPeriod === 'Exam Week') rawTotal -= 3;
+  if (dayOfWeek === 'Monday') rawTotal += 2;
+  const total = ((rawTotal % 1440) + 1440) % 1440;
+  const fh = Math.floor(total / 60);
   const fm = total % 60;
   const ap = fh >= 12 ? 'PM' : 'AM';
   const dh = fh % 12 === 0 ? 12 : fh % 12;
@@ -136,28 +138,26 @@ export const getPredictedBoardingTime = ({
   };
 };
 
-// Vignan's LARA boarding stop options — real stops along all routes
+// Vignan's LARA boarding stop options — deduplicated, real stops along all routes
 export const BOARDING_STOPS = [
   // Guntur city
   'Guntur RTC Complex',
+  'Lakshmipuram, Guntur',
   'Arundelpet Junction',
   'Brodipet Stop',
   'Guntur Highway Gate',
   'Nallapadu Gate',
   'Ippatam Village',
-  // Chebrolu
+  // Chebrolu / Thullur
   'Chebrolu Bus Stand',
-  'Chebrolu Cross Roads',
   'Thullur Village',
   // Near campus
   'Vadlamudi Bus Stand',
-  'Vadlamudi Junction',
   // Tenali
   'Tenali Bus Stand',
   'Tenali Railway Station Stop',
-  'Tenali Road Stop',
+  'Angalakuduru',
   'Kolluru Village',
-  'Pedaparupudi Junction',
   'Kollipara Village Stop',
   // Amaravati / Mangalagiri
   'Amaravati Capital Stop',
@@ -186,7 +186,6 @@ export const BOARDING_STOPS = [
   'Vijayawada Bypass',
   'Kankipadu Road Stop',
   // On-campus
-  'VLITS Main Gate',
   'Hostel Block — VLITS',
 ];
 

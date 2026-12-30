@@ -29,7 +29,7 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
   const {
     students, weather, weatherSource, weatherTomorrow,
     academicPeriod, updateAcademicPeriod, academicPeriodUpdatedBy,
-    triggerToast, currentUser, buses, predictBoarding, fetchAIModelStats,
+    triggerToast, currentUser, buses, predictBoarding, predictDemand, fetchAIModelStats,
     fetchPredictionAdjustment,
   } = useContext(AppContext);
 
@@ -40,6 +40,7 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
   const [trafficLevel, setTrafficLevel] = useState('Medium');
   const [predictions,  setPredictions]  = useState({});
   const [adjustments,  setAdjustments]  = useState({});
+  const [demandForecast, setDemandForecast] = useState(null);
   const [loading,      setLoading]      = useState(false);
 
   // Admin mode: fetch all students from DB
@@ -210,6 +211,17 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
 
     setPredictions(newPreds);
     setAdjustments(newAdj);
+
+    // Also fetch predicted student counts (demand) per stop for admin
+    if (!studentOnly && predictDemand) {
+      const demandRes = await predictDemand({
+        weather,
+        academic_period: academicPeriod,
+        day_of_week: dayOfWeek,
+      });
+      if (demandRes) setDemandForecast(demandRes);
+    }
+
     setLoading(false);
     triggerToast(
       `Predictions computed for ${Object.keys(newPreds).length} students.`,
@@ -730,6 +742,61 @@ const PredictiveBoardingView = ({ studentOnly = false }) => {
           )}
         </div>
       </div>
+
+      {/* ── Predicted Student Count / Demand by Stop (admin only) ── */}
+      {!studentOnly && demandForecast?.stops?.length > 0 && (
+        <div className="glass-card">
+          <div className="glass-card-header">
+            <h3 className="glass-card-title">
+              <TrendingUp size={18} style={{ color: 'var(--emerald)' }} />
+              <span>Predicted Student Count (Demand) by Stop</span>
+            </h3>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: '0.75rem' }}>
+              <span className="badge badge-info">
+                {demandForecast.total_predicted_demand} / {demandForecast.total_assigned} expected
+              </span>
+              <span className="badge badge-active">{demandForecast.day_of_week} · {demandForecast.weather}</span>
+            </div>
+          </div>
+          <div className="table-container">
+            <table className="custom-table">
+              <thead>
+                <tr>
+                  <th>Boarding Stop</th>
+                  <th>Registered</th>
+                  <th>Absent Today</th>
+                  <th>Predicted Boarding</th>
+                  <th>Turnout Rate</th>
+                  <th>Confidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...demandForecast.stops]
+                  .sort((a, b) => b.predicted_demand - a.predicted_demand)
+                  .map(st => (
+                    <tr key={st.stop}>
+                      <td style={{ fontWeight: 600 }}>{st.stop}</td>
+                      <td>{st.assigned_count}</td>
+                      <td style={{ color: st.absent_today > 0 ? 'var(--rose)' : 'var(--text-muted)' }}>
+                        {st.absent_today}
+                      </td>
+                      <td style={{ fontWeight: 800, color: 'var(--emerald)' }}>
+                        {st.predicted_demand} students
+                      </td>
+                      <td>{st.attendance_rate_pct}%</td>
+                      <td>
+                        <span className={`badge ${
+                          st.confidence === 'HIGH' ? 'badge-active' :
+                          st.confidence === 'MEDIUM' ? 'badge-warning' : 'badge-info'
+                        }`}>{st.confidence}</span>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* ── Weather accuracy hint (admin only, shows if there are predictions) ── */}
       {!studentOnly && Object.keys(predictions).length > 0 && (

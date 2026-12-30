@@ -101,17 +101,31 @@ router.put('/me/gps', protect, driverOnly,
     const hour = new Date().getHours();
     const isRush = hour >= 7 && hour < 9;
 
-    // Build stop objects for Python optimizer
+    // Build stop objects with real GPS coords AND real student counts (demand)
     const { STOP_COORDS: SERVER_STOPS } = require('../utils/geo');
+    const demandCounts = await Student.aggregate([
+      {
+        $match: {
+          institutionId: bus.institutionId,
+          assignedBus: bus.busNumber,
+          pickupPoint: { $in: bus.stopSequence },
+          attendanceStatus: { $ne: 'Absent' },
+        },
+      },
+      { $group: { _id: '$pickupPoint', count: { $sum: 1 } } },
+    ]).catch(() => []);
+    const demandMap = {};
+    for (const d of demandCounts) demandMap[d._id] = d.count;
+
     const stopObjects = bus.stopSequence
       .map(name => {
         const coord = stopCoordsMap[name] || SERVER_STOPS[name];
         if (!coord) return null;
-        return { name, lat: coord.lat, lng: coord.lng };
+        return { name, lat: coord.lat, lng: coord.lng, demand: demandMap[name] || 0 };
       })
       .filter(Boolean);
 
-    // Call Python NN+2opt optimizer to get algorithm-based ETAs per stop
+    // Call Python multi-objective NN+2opt optimizer for exact per-stop ETAs
     let stopETAs = {};
     let algoEtaMins = null;
     if (stopObjects.length >= 2) {
@@ -125,6 +139,8 @@ router.put('/me/gps', protect, driverOnly,
             stops: stopObjects,
             bus_lat: lat,
             bus_lng: lng,
+            bus_speed_kmh: speed || bus.speed || 30,
+            bus_capacity: bus.capacity || 50,
             traffic_avoidance: isRush,
             weather: 'Sunny',
           }),
@@ -133,20 +149,11 @@ router.put('/me/gps', protect, driverOnly,
         if (optRes.ok) {
           const optData = await optRes.json();
           algoEtaMins = optData.eta_mins;
-          // Distribute ETAs proportionally across the path
-          const path   = optData.path || [];
-          const totalKm = optData.total_km || 1;
-          let cumKm = 0;
-          let prevCoord = { lat, lng };
-          for (const stopName of path) {
-            const coord = stopCoordsMap[stopName] || SERVER_STOPS[stopName];
-            if (!coord) continue;
-            const dx = coord.lat - prevCoord.lat;
-            const dy = coord.lng - prevCoord.lng;
-            cumKm += Math.sqrt(dx*dx + dy*dy) * 111; // rough km
-            const fraction = Math.min(1, cumKm / (totalKm / 1.35)); // adjust for road factor
-            stopETAs[stopName] = Math.max(0, Math.round(algoEtaMins * fraction));
-            prevCoord = coord;
+          // Use Python's exact per-stop ETAs (computed with road factor, edge traffic & dwell)
+          if (optData.stop_etas && Object.keys(optData.stop_etas).length > 0) {
+            for (const [sName, mins] of Object.entries(optData.stop_etas)) {
+              stopETAs[sName] = Math.max(0, Math.round(mins));
+            }
           }
         }
       } catch { /* Python service down — fall through to built-in */ }
@@ -835,7 +842,8 @@ router.delete('/:busNumber', protect, adminOnly, tenantScope, async (req, res) =
 });
 
 // ── POST /api/buses/:busNumber/optimize ──────────────────────────────────────
-// Runs nearest-neighbor + 2-opt on this bus's stop sequence and saves it.
+// Optimizes this bus's stop sequence using student count (demand), traffic,
+// and road distance via the Python multi-objective optimizer (with JS fallback).
 router.post('/:busNumber/optimize', protect, adminOnly, tenantScope, async (req, res) => {
   try {
     const bus = await Bus.findOne({
@@ -845,22 +853,135 @@ router.post('/:busNumber/optimize', protect, adminOnly, tenantScope, async (req,
     if (!bus) return res.status(404).json({ message: 'Bus not found.' });
     if (!bus.stopSequence?.length) return res.status(400).json({ message: 'Bus has no stops to optimize.' });
 
-    // Build stop coords map from bus stops (uses provided lat/lng or falls back to STOP_COORDS)
-    const { ordered, totalKm } = nearestNeighbor2opt(
-      bus.stopSequence,
-      bus.startingPoint || bus.stopSequence[0],
-    );
+    const { algorithm = 'NN2opt', traffic_avoidance = true, weather = 'Sunny', weights } = req.body || {};
 
-    await Bus.findByIdAndUpdate(bus._id, {
-      $set: { stopSequence: ordered, totalRouteDistanceKm: totalKm, lastOptimizedAt: new Date() },
-    });
+    // Load DB stop coords + active student counts (demand) for this bus
+    const BoardingStop = require('../models/BoardingStop');
+    const [dbStops, demandCounts] = await Promise.all([
+      BoardingStop.find({ institutionId: bus.institutionId, isActive: true }).lean().catch(() => []),
+      Student.aggregate([
+        {
+          $match: {
+            institutionId: bus.institutionId,
+            assignedBus: bus.busNumber,
+            pickupPoint: { $in: bus.stopSequence },
+            attendanceStatus: { $ne: 'Absent' },
+          },
+        },
+        { $group: { _id: '$pickupPoint', count: { $sum: 1 } } },
+      ]).catch(() => []),
+    ]);
+
+    const coordMap = {};
+    dbStops.forEach(s => { if (s.lat != null && s.lng != null) coordMap[s.name] = { lat: s.lat, lng: s.lng }; });
+    const demandMap = {};
+    demandCounts.forEach(d => { demandMap[d._id] = d.count; });
+
+    const stopObjects = bus.stopSequence
+      .map(name => {
+        const coord = coordMap[name] || STOP_COORDS[name];
+        if (!coord) return null;
+        return { name, lat: coord.lat, lng: coord.lng, demand: demandMap[name] || 0 };
+      })
+      .filter(Boolean);
+
+    let ordered, totalKm, extra = {};
+    const PYTHON = process.env.PYTHON_SERVICE_URL || 'http://localhost:5001';
+
+    if (stopObjects.length >= 2) {
+      try {
+        const { default: fetch } = await import('node-fetch');
+        const pyRes = await fetch(`${PYTHON}/optimize/route`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            algorithm,
+            stops: stopObjects,
+            start_name: bus.startingPoint || bus.stopSequence[0],
+            bus_speed_kmh: bus.speed > 0 ? bus.speed : 30,
+            bus_capacity: bus.capacity || 50,
+            traffic_avoidance,
+            weather,
+            ...(weights ? { weights } : {}),
+          }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (pyRes.ok) {
+          const opt = await pyRes.json();
+          ordered = opt.path;
+          totalKm = opt.total_km;
+          extra = {
+            algorithm: opt.algorithm,
+            etaMins: opt.eta_mins,
+            totalDemand: opt.total_demand,
+            avgStudentWaitMins: opt.avg_student_wait_mins,
+            savedKm: opt.saved_km,
+            savedMins: opt.saved_mins,
+            trafficDelayMins: opt.traffic_delay_mins,
+            overloaded: opt.overloaded,
+            source: 'python-multi-objective',
+          };
+        }
+      } catch { /* fallback to JS NN+2opt */ }
+    }
+
+    if (!ordered) {
+      const fb = nearestNeighbor2opt(
+        bus.stopSequence,
+        bus.startingPoint || bus.stopSequence[0],
+      );
+      ordered = fb.ordered;
+      totalKm = fb.totalKm;
+      extra = { source: 'js-fallback' };
+    }
+
+    const beforeSeq = [...bus.stopSequence];
+    const now = new Date();
+    const checklist = [
+      { task: 'Pre-trip safety inspection completed', done: false },
+      { task: 'Fuel level confirmed (>30%)', done: false },
+      { task: 'GPS transmitter activated', done: false },
+      ...ordered.slice(0, -1).map((s, i) => ({ task: `Stop ${i + 1} — ${s}`, done: false })),
+      { task: `Destination — ${ordered[ordered.length - 1]}`, done: false },
+    ];
+    const setFields = {
+      stopSequence:         ordered,
+      startingPoint:        ordered[0] || bus.startingPoint,
+      totalRouteDistanceKm: totalKm,
+      lastOptimizedAt:      now,
+      driverChecklist:      checklist,
+    };
+    if (bus.status === 'Standby') {
+      setFields.remainingStops = ordered;
+      setFields.nextStop       = ordered[0] || bus.nextStop;
+    }
+    await Bus.findByIdAndUpdate(bus._id, { $set: setFields });
+
+    const io = req.app.get('io');
+    if (io && bus.institutionId) {
+      io.to(`institution:${bus.institutionId}`).emit('bus:route_optimized', {
+        busNumbers:      [bus.busNumber],
+        route:           bus.route || '',
+        stopSequence:    ordered,
+        startingPoint:   ordered[0] || '',
+        totalKm,
+        etaMins:         extra.etaMins ?? null,
+        totalDemand:     extra.totalDemand ?? 0,
+        savedKm:         extra.savedKm ?? 0,
+        savedMins:       extra.savedMins ?? 0,
+        algorithm:       extra.algorithm || 'NN+2opt',
+        lastOptimizedAt: now.toISOString(),
+      });
+    }
 
     res.json({
       busNumber:   bus.busNumber,
-      before:      bus.stopSequence,
+      before:      beforeSeq,
       after:       ordered,
       totalKm,
-      savedAt:     new Date(),
+      fleetUpdated: true,
+      ...extra,
+      savedAt:     now,
     });
   } catch (err) {
     res.status(500).json({ message: err.message });

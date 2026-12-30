@@ -1,5 +1,7 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
 import { AppContext, STOP_COORDS } from '../context/AppContext';
+import { FREE_TILE_LAYERS, DEFAULT_LIGHT_TILE, DEFAULT_DARK_TILE } from '../utils/mapTiles';
+import MapStyleToggle from './MapStyleToggle';
 import { Zap, AlertTriangle, Map } from 'lucide-react';
 import L from 'leaflet';
 import { MapContainer, TileLayer, CircleMarker, Popup, Polyline, Tooltip } from 'react-leaflet';
@@ -17,16 +19,16 @@ const CONGESTION_ZONES = [
     index:   84,
   },
   {
-    stop:    'VLITS Main Gate',
+    stop:    'Guntur RTC Complex',
     level:   'Moderate',
     color:   '#f59e0b',
     radius:  400,
     opacity: 0.28,
-    delay:   '+5 mins',
-    index:   52,
+    delay:   '+6 mins',
+    index:   58,
   },
   {
-    stop:    'Pedaparupudi Junction',
+    stop:    'Angalakuduru',
     level:   'Light',
     color:   '#10b981',
     radius:  300,
@@ -47,14 +49,22 @@ const CONGESTION_ZONES = [
 
 // Route polylines on real map
 const ROUTE_LINES = [
-  { name: 'Route A', color: '#6366f1', stops: ['Vadlamudi Bus Stand','Guntur Highway Gate','VLITS Main Gate','Vignan LARA — Main Campus'] },
-  { name: 'Route B', color: '#06b6d4', stops: ['Tenali Road Stop','Pedaparupudi Junction','Chebrolu Cross Roads','Vignan LARA — Main Campus'] },
-  { name: 'Route C', color: '#10b981', stops: ['Kollipara Village Stop','Mangalagiri Bypass','Hostel Block — VLITS','Vignan LARA — Main Campus'] },
+  { name: 'Route A', color: '#2563eb', stops: ['Guntur RTC Complex','Guntur Highway Gate','Vadlamudi Bus Stand','Vignan LARA — Main Campus'] },
+  { name: 'Route B', color: '#0284c7', stops: ['Tenali Bus Stand','Angalakuduru','Vadlamudi Bus Stand','Vignan LARA — Main Campus'] },
+  { name: 'Route C', color: '#059669', stops: ['Kollipara Village Stop','Mangalagiri Bypass','Hostel Block — VLITS','Vignan LARA — Main Campus'] },
 ];
 
 const TrafficPredictionView = () => {
-  const { weather, dbStopCoords = {} } = useContext(AppContext);
+  const { weather, dbStopCoords = {}, campusLocation, theme } = useContext(AppContext);
   const [selectedZone, setSelectedZone] = useState(CONGESTION_ZONES[0]);
+  const [mapStyle, setMapStyle] = useState(() => (theme === 'dark' ? DEFAULT_DARK_TILE : DEFAULT_LIGHT_TILE));
+  useEffect(() => {
+    setMapStyle(prev => (prev === 'satellite' || prev === 'osm' ? prev : (theme === 'dark' ? DEFAULT_DARK_TILE : DEFAULT_LIGHT_TILE)));
+  }, [theme]);
+  const activeTile = FREE_TILE_LAYERS[mapStyle] || FREE_TILE_LAYERS.street;
+  const campusCenter = campusLocation?.lat && campusLocation?.lng
+    ? [campusLocation.lat, campusLocation.lng]
+    : [16.2328, 80.5501];
 
   // DB coords take priority over static fallback
   const resolveCoord = (name) => dbStopCoords[name] || STOP_COORDS[name] || null;
@@ -74,16 +84,19 @@ const TrafficPredictionView = () => {
           <span className="badge badge-danger">Live Sync</span>
         </div>
 
-        <div style={{ height: 380, borderRadius: 14, overflow: 'hidden', marginTop: 14, border: '1px solid var(--card-border)' }}>
+        <div style={{ height: 380, borderRadius: 14, overflow: 'hidden', marginTop: 14, border: '1px solid var(--card-border)', position: 'relative' }}>
+          <MapStyleToggle styleId={mapStyle} onChange={setMapStyle} />
           <MapContainer
-            center={[16.2380, 80.5560]}
-            zoom={13}
+            center={campusCenter}
+            zoom={12}
             style={{ width: '100%', height: '100%' }}
             scrollWheelZoom
           >
             <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              key={activeTile.id}
+              attribution={activeTile.attribution}
+              url={activeTile.url}
+              className={activeTile.className || ''}
             />
 
             {/* Route lines */}
@@ -141,7 +154,9 @@ const TrafficPredictionView = () => {
 
             {/* Campus terminus */}
             {(() => {
-              const campus = resolveCoord('Vignan LARA — Main Campus');
+              const campus = campusLocation?.lat && campusLocation?.lng
+                ? campusLocation
+                : resolveCoord('Vignan LARA — Main Campus');
               if (!campus) return null;
               return (
                 <CircleMarker
@@ -149,7 +164,7 @@ const TrafficPredictionView = () => {
                   radius={10}
                   pathOptions={{ color: '#6366f1', fillColor: '#6366f1', fillOpacity: 0.9, weight: 2 }}
                 >
-                  <Tooltip permanent>🏫 Vignan LARA</Tooltip>
+                  <Tooltip permanent>🏫 {campus.name || 'Main Campus'}</Tooltip>
                 </CircleMarker>
               );
             })()}

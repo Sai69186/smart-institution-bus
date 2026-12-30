@@ -12,7 +12,8 @@ const nowTimeStr = () =>
   new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
 
 // ── POST /api/attendance/board ────────────────────────────────────────────────
-router.post('/board', protect, adminOrDriver, async (req, res) => {
+// Driver-only: attendance is recorded in the Driver Portal; institution admins receive the report.
+router.post('/board', protect, driverOnly, async (req, res) => {
   try {
     const { studentId, stop, method = 'manual' } = req.body;
     if (!studentId) return res.status(400).json({ message: 'studentId is required.' });
@@ -22,15 +23,10 @@ router.post('/board', protect, adminOrDriver, async (req, res) => {
     const student = await Student.findOne({ studentId, ...instFilter });
     if (!student) return res.status(404).json({ message: 'Student not found.' });
 
-    let bus;
-    if (req.user.role === 'driver') {
-      bus = await Bus.findOne({ driverId: req.user._id });
-      if (!bus) return res.status(404).json({ message: 'No bus assigned to your account.' });
-    } else {
-      bus = await Bus.findOne({ busNumber: student.assignedBus, ...instFilter });
-      if (!bus) return res.status(404).json({ message: 'Student has no assigned bus.' });
-    }
+    const bus = await Bus.findOne({ driverId: req.user._id });
+    if (!bus) return res.status(404).json({ message: 'No bus assigned to your account.' });
 
+    const safeMethod = ['qr', 'manual', 'auto'].includes(method) ? method : 'manual';
     const date    = todayStr();
     const timeStr = nowTimeStr();
 
@@ -41,21 +37,22 @@ router.post('/board', protect, adminOrDriver, async (req, res) => {
           institutionId: student.institutionId,
           studentName:   student.name,
           busNumber:     bus.busNumber,
-          driverId:      req.user.role === 'driver' ? req.user._id : null,
+          driverId:      req.user._id,
           stop:          stop || student.pickupPoint || '',
           boardingTime:  timeStr,
-          method,
+          method:        safeMethod,
           status:        'Boarded',
         },
       },
       { upsert: true, returnDocument: 'after' }
     );
 
+    const wasBoarded = student.attendanceStatus === 'Boarded';
     await Student.findByIdAndUpdate(student._id, {
       $set: { attendanceStatus: 'Boarded', actualBoardingTime: timeStr },
     });
 
-    if (student.attendanceStatus !== 'Boarded') {
+    if (!wasBoarded) {
       await Bus.findByIdAndUpdate(bus._id, { $inc: { occupied: 1 } });
     }
 
@@ -79,9 +76,11 @@ router.post('/board', protect, adminOrDriver, async (req, res) => {
         studentId:   student.studentId,
         studentName: student.name,
         busNumber:   bus.busNumber,
+        driverName:  req.user.name || bus.driverName || 'Driver',
         stop:        stop || student.pickupPoint || '',
         time:        timeStr,
-        occupied:    bus.occupied + (student.attendanceStatus !== 'Boarded' ? 1 : 0),
+        occupied:    bus.occupied + (wasBoarded ? 0 : 1),
+        wasAlreadyBoarded: wasBoarded,
       });
     }
 
@@ -95,12 +94,19 @@ router.post('/board', protect, adminOrDriver, async (req, res) => {
 });
 
 // ── PUT /api/attendance/:studentId/absent ─────────────────────────────────────
-router.put('/:studentId/absent', protect, adminOrDriver, async (req, res) => {
+// Driver-only: attendance is recorded in the Driver Portal; institution admins receive the report.
+router.put('/:studentId/absent', protect, driverOnly, async (req, res) => {
   try {
     const { studentId } = req.params;
     const instFilter = req.user.institutionId ? { institutionId: req.user.institutionId } : {};
     const student = await Student.findOne({ studentId, ...instFilter });
     if (!student) return res.status(404).json({ message: 'Student not found.' });
+
+    const bus = await Bus.findOne({ driverId: req.user._id });
+    if (!bus) return res.status(404).json({ message: 'No bus assigned to your account.' });
+    if (student.assignedBus && student.assignedBus !== bus.busNumber) {
+      return res.status(403).json({ message: 'You can only record attendance for your own bus.' });
+    }
 
     const date = todayStr();
     const attendance = await Attendance.findOneAndUpdate(
@@ -109,7 +115,8 @@ router.put('/:studentId/absent', protect, adminOrDriver, async (req, res) => {
         $set: {
           institutionId: student.institutionId,
           studentName:   student.name,
-          busNumber:     student.assignedBus || '',
+          busNumber:     bus.busNumber,
+          driverId:      req.user._id,
           boardingTime:  '',
           status:        'Absent',
           method:        'manual',
@@ -118,16 +125,28 @@ router.put('/:studentId/absent', protect, adminOrDriver, async (req, res) => {
       { upsert: true, returnDocument: 'after' }
     );
 
-    if (student.attendanceStatus === 'Boarded' && student.assignedBus) {
-      await Bus.findOneAndUpdate(
-        { busNumber: student.assignedBus, ...instFilter },
-        { $inc: { occupied: -1 } }
-      );
+    const wasBoarded = student.attendanceStatus === 'Boarded';
+    if (wasBoarded) {
+      await Bus.findByIdAndUpdate(bus._id, {
+        $set: { occupied: Math.max(0, (bus.occupied || 0) - 1) },
+      });
     }
 
     await Student.findByIdAndUpdate(student._id, {
       $set: { attendanceStatus: 'Absent', actualBoardingTime: '--:--' },
     });
+
+    const io = req.app.get('io');
+    if (io && student.institutionId) {
+      io.to(`institution:${student.institutionId}`).emit('attendance:absent', {
+        studentId:   student.studentId,
+        studentName: student.name,
+        busNumber:   bus.busNumber,
+        driverName:  req.user.name || bus.driverName || 'Driver',
+        occupied:    wasBoarded ? Math.max(0, (bus.occupied || 0) - 1) : (bus.occupied || 0),
+        wasBoarded,
+      });
+    }
 
     res.json({ message: `${student.name} marked as absent.`, attendance });
   } catch (err) {
